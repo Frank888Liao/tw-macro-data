@@ -27,6 +27,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: 抓逐筆、轉 1 分 K
+        continue-on-error: true      # 期交所常擋 GitHub 的 IP（403）；擋了就等下次
         run: python scripts/fetch_tick.py ${{ github.event.inputs.date }}
       - name: 存檔
         run: |
