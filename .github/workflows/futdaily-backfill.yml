@@ -1,0 +1,41 @@
+name: 台指期日 K 回補（一次性）
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "起始月份 YYYY-MM"
+        default: "2004-01"
+      end:
+        description: "結束月份 YYYY-MM"
+        default: "2026-12"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tw-data
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/fetch_futdaily.py "${{ github.event.inputs.start }}" "${{ github.event.inputs.end }}"
+      - name: 存檔
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data/fut
+          if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
+          git commit -m "tx_daily backfill ${{ github.event.inputs.start }}~${{ github.event.inputs.end }}"
+          for i in 1 2 3; do
+            if git pull --rebase -X theirs && git push; then exit 0; fi
+            git rebase --abort 2>/dev/null; sleep $((i*10))
+          done
+          exit 1

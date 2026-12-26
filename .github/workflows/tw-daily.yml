@@ -40,6 +40,9 @@ jobs:
       - name: 期貨籌碼與價差
         continue-on-error: true
         run: python scripts/fetch_fut.py
+      - name: 台指期日 K（日盤＋夜盤）
+        continue-on-error: true
+        run: python scripts/fetch_futdaily.py
       - name: 補缺的日子
         continue-on-error: true
         run: |
