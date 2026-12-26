@@ -1,0 +1,42 @@
+name: 台指期逐筆 → 1 分 K
+
+on:
+  schedule:
+    - cron: "30 10 * * 1-5"   # 台北 18:30：當天一般時段（含前一晚夜盤）
+    - cron: "0 23 * * 0-4"    # 台北 07:00（隔天）：補抓
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "指定日期 YYYY-MM-DD（空白＝頁面上全部可下載的日期）"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tick-data
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 抓逐筆、轉 1 分 K
+        run: python scripts/fetch_tick.py ${{ github.event.inputs.date }}
+      - name: 存檔
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data/tick
+          if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
+          git commit -m "tick $(TZ=Asia/Taipei date +%F_%H%M)"
+          for i in 1 2 3; do
+            if git pull --rebase -X theirs && git push; then exit 0; fi
+            git rebase --abort 2>/dev/null; sleep $((i*10))
+          done
+          exit 1
