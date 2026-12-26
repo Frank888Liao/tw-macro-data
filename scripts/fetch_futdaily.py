@@ -17,12 +17,11 @@ TZ = dt.timezone(dt.timedelta(hours=8))
 
 
 def post(a, b):
-    form = urllib.parse.urlencode({"down_type": "1", "commodity_id": "TX", "commodity_id2": "",
-                                   "queryStartDate": a.strftime("%Y/%m/%d"), "queryEndDate": b.strftime("%Y/%m/%d")}).encode()
+    url = f"{URL}?down_type=1&commodity_id=TX&queryStartDate={a:%Y/%m/%d}&queryEndDate={b:%Y/%m/%d}"   # 和 fetch_fut.py 一樣用 GET（POST 會被擋 403）
     err = None
     for k in range(3):
         try:
-            raw = urllib.request.urlopen(urllib.request.Request(URL, data=form, headers=UA), timeout=120).read()
+            raw = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120).read()
             time.sleep(2)
             txt = raw.decode("cp950", "replace")
             if txt.lstrip().lower().startswith(("<!doctype", "<html")):
