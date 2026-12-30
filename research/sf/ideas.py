@@ -68,6 +68,13 @@ def sig(name):
         if k == 'hammer':     # 長下影：下影 > 2 倍實體、收在當日上 1/3，之前 10 日跌 >8%
             body = np.abs(Cf - O); lower = np.minimum(Cf, O) - L; rng = H - L
             return (lower > 2 * body) & (Cf >= L + rng * 2 / 3) & (shift(mom(10)) < -0.08)
+        if k == 'strong':     # strong_7：漲 ≥7% 且收在當日最高 5% 以內
+            return (up >= float(p[1]) / 100) & (up <= 0.105) & (Cf >= H - (H - L) * 0.05)
+        if k == 'lufirst':    # 睽違 60 天的第一根漲停
+            lu = ((up >= 0.095) & (up <= 0.105)).astype(float)
+            return (lu > 0) & (roll(np.nan_to_num(shift(lu)), 60, np.sum) == 0)
+        if k == 'luvol':      # luvol_3：漲停且量 > 3 倍
+            return (up >= 0.095) & (up <= 0.105) & (V > float(p[1]) * va)
         if k == 'limitdown':  # 跌停（≤−9.5%）隔天買
             return up <= -0.095
         if k == 'firsthi':    # 睽違：創 250 日新高，而且之前 120 天都沒有創
@@ -98,6 +105,9 @@ def rank_score(r):
 
 def event(c):
     S = _S(); Cf = S['Cf']; T, N = Cf.shape; en = sig(c['sig']); sc = rank_score(c['rk']); on = mkt(c['mkt'])
+    if c.get('fma'): en = en & (Cf > sma(c['fma']))
+    if c.get('frev') is not None: en = en & (np.nan_to_num(revenue()[0], nan=-9) > c['frev'])
+    if c.get('fmom'): en = en & (np.nan_to_num(mom(120), nan=-9) > 0)
     ex = c['ex']; n = c['n']; stop = c['stop']; tp = c['tp']
     mex = sma(int(ex[2:])) if ex.startswith('ma') else None
     W = np.zeros((T, N)); held = {}   # j -> [進場日, 進場價, 最高價]
@@ -266,6 +276,22 @@ def lowvol(c):
     return W
 
 SP.FAM.update({'event': event, 'mevent': mevent, 'season': season, 'cal': calendar, 'indmom': indmom, 'lowvol': lowvol})
+
+def grid_r4():
+    """第 4 輪：(a) 事件＋濾網（個股季線、營收年增、120 日漲幅）兩訊號同時成立；(b) 漲停家族加密；(c) 40 日動能週輪動加密"""
+    out = []
+    sigs = ['limitup_1', 'limitup_2', 'gap_2', 'gap_4', 'red_4', 'vol_5_up', 'volhi_2_60', 'strong_7', 'strong_9', 'lufirst', 'luvol_3', 'luvol_5', 'obv', 'firsthi']
+    for s_, rk, ex, n, fma, frev, fmom, mk in itertools.product(sigs, ('mom120', 'volr'), ('tr8', 'tr10', 'tr15', 'h10', 'h20', 'ma20', 'ma60'), (3, 5),
+                                                             (0, 60), (None, 0.0, 0.2), (0, 1), ('none', 'v1')):
+        out.append(dict(fam='event', sig=s_, rk=rk, ex=ex, stop=0, tp=0, n=n, mkt=mk, topk=150, wt='eq', fma=fma, frev=frev, fmom=fmom))
+    for s_, rk, ex, n, stop, tp, topk in itertools.product(('limitup_2', 'lufirst', 'luvol_3'), ('mom120', 'volr', 'lowvol'),
+                                                         ('tr5', 'tr8', 'tr10', 'tr12', 'tr15', 'tr20', 'tr25', 'h5', 'h10', 'h15', 'h20', 'h30', 'h40'),
+                                                         (2, 3, 4, 5, 6), (0, 0.05, 0.08, 0.12), (0, 0.2, 0.3, 0.5), (100, 150)):
+        out.append(dict(fam='event', sig=s_, rk=rk, ex=ex, stop=stop, tp=tp, n=n, mkt='none', topk=topk, wt='eq'))
+    for lb, n, ma, stop, mk, fr, topk in itertools.product((20, 30, 40, 50, 60), (2, 3, 4, 5), (0, 40, 60, 80), (0, 0.15, 0.2, 0.25),
+                                                        ('none', 'v1', 'm120'), ('w', 'm'), (100, 150)):
+        out.append(dict(fam='rot', kind='mom', lb=lb, n=n, freq=fr, ma=ma, mkt=mk, topk=topk, wt='eq', cap=0, stop=stop))
+    return out
 
 def grid_ideas():
     out = []
