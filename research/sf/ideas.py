@@ -51,7 +51,7 @@ def sig(name):
         if k == 'gap':        # gap_3：開盤跳空 > 前日高 3% 且收紅
             return (O > shift(H) * (1 + float(p[1]) / 100)) & (Cf > O)
         if k == 'limitup':    # limitup_1／limitup_2：漲停（≥9.5%）1 天／連 2 天
-            lu = up >= 0.095
+            lu = (up >= 0.095) & (up <= 0.105)   # 排除減資、恢復交易等公司行動
             return lu if p[1] == '1' else lu & (shift(up) >= 0.095)
         if k == 'red':        # red_5：連 5 天收漲
             u = (up > 0).astype(float); return roll(np.nan_to_num(u), int(p[1]), np.sum) >= int(p[1])

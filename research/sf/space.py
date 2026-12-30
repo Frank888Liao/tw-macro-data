@@ -198,7 +198,20 @@ def dip(c):
     return W
 
 FAM = {'rot': rot, 'trend': trend, 'brk': brk, 'dip': dip}
-def build(c): return reweight(FAM[c['fam']](c), c.get('wt', 'eq'))
+def nolock(W):
+    """買不到的單：進場隔天一開盤就漲停（≥前收 9.5%）視為排不到，整筆放棄（保守）"""
+    O = C('Off', lambda: E.ffill(_S['O'])); Cf = _S['Cf']; T = len(W)
+    prev = np.vstack([np.zeros((1, W.shape[1])), W[:-1]]); en = np.argwhere((W > 0) & (prev == 0))
+    for i, j in en:
+        if i + 1 < T and O[i + 1, j] >= Cf[i, j] * 1.095:
+            k = i
+            while k < T and W[k, j] > 0: W[k, j] = 0; k += 1
+    return W
+
+def build(c):
+    W = FAM[c['fam']](c)
+    if c.get('fill', 'skip') == 'skip': W = nolock(W)
+    return reweight(W, c.get('wt', 'eq'))
 
 def grid():
     out = []

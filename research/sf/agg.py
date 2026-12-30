@@ -46,7 +46,12 @@ def neighbors(c):
                 c2 = dict(c); c2[k] = o[i + d]; r2 = by.get(SP.key(c2))
                 if r2: out.append(r2)
     return out
-cand = sorted([r for r in rows if r['ok']], key=lambda r: -r['score'])[:6000]
+_seen = set(); _rows2 = []
+for r in sorted(rows, key=lambda r: (len(SP.key(r['cfg'])), SP.key(r['cfg']))):
+    sig_ = (r['cfg']['fam'], tuple(tuple(v) for v in r['m'].values()), r['expo'])
+    if sig_ in _seen: r['dup'] = True; continue
+    _seen.add(sig_)
+cand = sorted([r for r in rows if r['ok'] and not r.get('dup')], key=lambda r: -r['score'])[:6000]
 for r in cand:
     nb = neighbors(r['cfg']); r['nb_n'] = len(nb)
     r['nb_med'] = float(np.median([x['score'] for x in nb])) if nb else -9
