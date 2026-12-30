@@ -128,13 +128,13 @@ def name(c):
     SN = {'vol': '量>{1}倍且收紅漲≥3%', 'volhi': '量>{1}倍且創{2}日新高', 'dry': '量縮到120日最低後突破20日高', 'cross': '站上{1}日線(之前10天在線下)',
           'gc': '{1}日線上穿{2}日線', 'box': '{1}日箱型(<20%)突破', 'squeeze': '布林收斂後突破上軌', 'gap': '跳空>{1}%且收紅', 'limitup': '漲停{1}天',
           'red': '連{1}天收漲', 'bottom': '離一年低點反彈{1}%', 'rs': '抗跌股(大盤站回月線那天)', 'hammer': '長下影(跌10天後)', 'limitdown': '跌停隔天買',
-          'firsthi': '睽違半年再創一年新高', 'strong': '漲≥{1}%且收最高', 'lufirst': '睽違60天第一根漲停', 'luvol': '漲停且量>{1}倍', 'revacc': '營收年增連3月加速>20%', 'revlag': '營收年增>30%但股價落後', 'obv': 'OBV創新高但股價還沒'}
+          'firsthi': '睽違半年再創一年新高', 'strong': '漲≥{1}%且收最高', 'lufirst': '睽違60天第一根漲停', 'lu3': '連3天漲停', 'lu2in5': '5天內第2根漲停', 'luvol': '漲停且量>{1}倍', 'revacc': '營收年增連3月加速>20%', 'revlag': '營收年增>30%但股價落後', 'obv': 'OBV創新高但股價還沒'}
     if x == 'event':
         p = c['sig'].split('_'); t = SN[p[0]]
         for k_ in range(1, len(p)): t = t.replace('{' + str(k_) + '}', p[k_])
         EX = {'h': '持有{}天', 'ma': '跌破{}日線', 'tr': '從高點回落{}%'}
         ex = c['ex']; e = EX['ma' if ex.startswith('ma') else 'tr' if ex.startswith('tr') else 'h'].format(ex.lstrip('hmatr'))
-        return f"事件：{t}→進場，依{ {'volr':'量比','mom120':'120日漲幅','lowvol':'低波動'}[c['rk']] }挑、最多{c['n']}檔、{e}出場{'、停損'+str(int(c['stop']*100))+'%' if c['stop'] else ''}{'、停利'+str(int(c['tp']*100))+'%' if c['tp'] else ''}{'、需站上'+str(c['fma'])+'日線' if c.get('fma') else ''}{'、需營收年增>'+str(int(c['frev']*100))+'%' if c.get('frev') is not None else ''}{'、需120日漲幅>0' if c.get('fmom') else ''}" + tail
+        return f"事件：{t}→進場，依{ {'volr':'量比','mom120':'120日漲幅','lowvol':'低波動','liq':'成交值'}[c['rk']] }挑、最多{c['n']}檔、{e}出場{'、停損'+str(int(c['stop']*100))+'%' if c['stop'] else ''}{'、停利'+str(int(c['tp']*100))+'%' if c['tp'] else ''}{'、需站上'+str(c['fma'])+'日線' if c.get('fma') else ''}{'、需營收年增>'+str(int(c['frev']*100))+'%' if c.get('frev') is not None else ''}{'、需120日漲幅>0' if c.get('fmom') else ''}" + tail
     if x == 'mevent':
         TR = {'tx1': '大盤單日跌≥{}%', 'tx5': '大盤5日跌≥{}%', 'tx20': '大盤20日跌≥{}%', 'mr': '融資維持率<{}', 'mcut': '融資20日內減少≥{}%'}
         a, b = c['trig'].split('_'); PK = {'mom120': '之前最強', 'fall': '跌最多', 'liq': '成交值最大', 'lowvol': '最低波動'}

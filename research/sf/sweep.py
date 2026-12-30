@@ -47,7 +47,7 @@ if __name__ == '__main__':
     base = E.load()
     for k in (60, 100, 150): SS[k] = E.prep(dict(base), k)
     S = SS[100]; SP.init(S)
-    G = {'extra': SP.grid_extra, 'ideas': ID.grid_ideas, 'r4': ID.grid_r4}.get(os.environ.get('SF_GRID'), SP.grid_big)(); mine = [c for i, c in enumerate(G) if i % of == shard][:lim]
+    G = {'extra': SP.grid_extra, 'ideas': ID.grid_ideas, 'r4': ID.grid_r4, 'r5': ID.grid_r5}.get(os.environ.get('SF_GRID'), SP.grid_big)(); mine = [c for i, c in enumerate(G) if i % of == shard][:lim]
     # 同一個 topk 放在一起跑，少換快取
     mine.sort(key=lambda c: c.get('topk', 100))
     # 對照組

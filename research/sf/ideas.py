@@ -70,6 +70,11 @@ def sig(name):
             return (lower > 2 * body) & (Cf >= L + rng * 2 / 3) & (shift(mom(10)) < -0.08)
         if k == 'strong':     # strong_7：漲 ≥7% 且收在當日最高 5% 以內
             return (up >= float(p[1]) / 100) & (up <= 0.105) & (Cf >= H - (H - L) * 0.05)
+        if k == 'lu3':        # 連 3 天漲停
+            lu = (up >= 0.095) & (up <= 0.105); return lu & shift(lu.astype(float)).astype(bool) & shift(lu.astype(float), 2).astype(bool)
+        if k == 'lu2in5':     # 5 天內有 2 根漲停（不一定連續），今天是第 2 根
+            lu = ((up >= 0.095) & (up <= 0.105)).astype(float)
+            return (lu > 0) & (roll(np.nan_to_num(shift(lu)), 4, np.sum) >= 1)
         if k == 'lufirst':    # 睽違 60 天的第一根漲停
             lu = ((up >= 0.095) & (up <= 0.105)).astype(float)
             return (lu > 0) & (roll(np.nan_to_num(shift(lu)), 60, np.sum) == 0)
@@ -291,6 +296,15 @@ def grid_r4():
     for lb, n, ma, stop, mk, fr, topk in itertools.product((20, 30, 40, 50, 60), (2, 3, 4, 5), (0, 40, 60, 80), (0, 0.15, 0.2, 0.25),
                                                         ('none', 'v1', 'm120'), ('w', 'm'), (100, 150)):
         out.append(dict(fam='rot', kind='mom', lb=lb, n=n, freq=fr, ma=ma, mkt=mk, topk=topk, wt='eq', cap=0, stop=stop))
+    return out
+
+def grid_r5():
+    """第 5 輪：漲停家族分散化與變形（漲停家族在驗證期最一致）：連 2／連 3／5 天內 2 根 × 檔數 2～15 × 回落 12～20% × 停損 × 大盤濾網 × 季線／營收濾網"""
+    out = []
+    for s_, rk, ex, n, stop, mk, fma, frev, topk in itertools.product(('limitup_2', 'lu3', 'lu2in5'), ('mom120', 'volr', 'lowvol', 'liq'),
+                                                                   ('tr12', 'tr15', 'tr18', 'tr20', 'ma20', 'ma40'), (2, 3, 4, 6, 8, 10, 15),
+                                                                   (0, 0.08, 0.12), ('none', 'v1', 'm120'), (0, 60), (None, 0.0), (100, 150)):
+        out.append(dict(fam='event', sig=s_, rk=rk, ex=ex, stop=stop, tp=0, n=n, mkt=mk, topk=topk, wt='eq', fma=fma, frev=frev, fmom=0))
     return out
 
 def grid_ideas():
