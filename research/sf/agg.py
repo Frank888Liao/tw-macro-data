@@ -117,7 +117,7 @@ print('第二階段完成', round(time.time() - t0), 's', flush=True)
 for r in stage2: r.update(res[SP.key(r['cfg'])])
 
 # ---- 名詞化與輸出 ----
-FAMN = {'rot': '輪動', 'trend': '個股趨勢', 'brk': '突破', 'dip': '拉回買進', 'crash': '大跌後買進', 'rev': '營收爆發', 'event': '個股事件', 'mevent': '大盤事件', 'season': '季節性', 'cal': '日曆效應', 'indmom': '族群動能', 'lowvol': '低波動'}
+FAMN = {'rot': '輪動', 'trend': '個股趨勢', 'brk': '突破', 'dip': '拉回買進', 'crash': '大跌後買進', 'rev': '營收爆發', 'event': '個股事件', 'mevent': '大盤事件', 'season': '季節性', 'cal': '日曆效應', 'indrev': '族群營收輪動', 'indmom': '族群動能', 'lowvol': '低波動'}
 KN = {'mom': '漲幅', 'momskip': '漲幅(跳過近20天)', 'ramom': '漲幅÷波動', 'hi': '離N日新高', 'madist': '站上均線幅度'}
 MK = {'none': '無大盤濾網', 'v1': '大盤v1濾網', 'm120': '大盤120日線', 'm20': '大盤月線', 'm200': '大盤200日線'}
 def name(c):
@@ -128,7 +128,7 @@ def name(c):
     SN = {'vol': '量>{1}倍且收紅漲≥3%', 'volhi': '量>{1}倍且創{2}日新高', 'dry': '量縮到120日最低後突破20日高', 'cross': '站上{1}日線(之前10天在線下)',
           'gc': '{1}日線上穿{2}日線', 'box': '{1}日箱型(<20%)突破', 'squeeze': '布林收斂後突破上軌', 'gap': '跳空>{1}%且收紅', 'limitup': '漲停{1}天',
           'red': '連{1}天收漲', 'bottom': '離一年低點反彈{1}%', 'rs': '抗跌股(大盤站回月線那天)', 'hammer': '長下影(跌10天後)', 'limitdown': '跌停隔天買',
-          'firsthi': '睽違半年再創一年新高', 'strong': '漲≥{1}%且收最高', 'lufirst': '睽違60天第一根漲停', 'lu3': '連3天漲停', 'lu2in5': '5天內第2根漲停', 'luvol': '漲停且量>{1}倍', 'revacc': '營收年增連3月加速>20%', 'revlag': '營收年增>30%但股價落後', 'obv': 'OBV創新高但股價還沒'}
+          'firsthi': '睽違半年再創一年新高', 'strong': '漲≥{1}%且收最高', 'lufirst': '睽違60天第一根漲停', 'lu3': '連3天漲停', 'tvjump': '成交值排名從100名外跳進前{1}', 'rshi': '相對大盤強度創新高(股價還沒)', 'rshi2': '相對強度與股價同創新高', 'lupull': '連2天漲停後拉回到5日線下', 'lowpos': '低位階(離高點>40%)+營收年增>30%站上月線', 'lu2in5': '5天內第2根漲停', 'luvol': '漲停且量>{1}倍', 'revacc': '營收年增連3月加速>20%', 'revlag': '營收年增>30%但股價落後', 'obv': 'OBV創新高但股價還沒'}
     if x == 'event':
         p = c['sig'].split('_'); t = SN[p[0]]
         for k_ in range(1, len(p)): t = t.replace('{' + str(k_) + '}', p[k_])
@@ -146,6 +146,8 @@ def name(c):
         return f"日曆：春節前{c['n']}天買動能前10、節後{c['after']}天出" if c['kind'] == 'cny' else f"日曆：月底前{c['a']}天到月初第{c['b']}天持有成交值前20"
     if x == 'indmom':
         return f"族群動能：{c['lb']}日最強的{c['k']}個族群×各{c['m']}檔、每月換" + tail
+    if x == 'indrev':
+        return f"族群營收輪動：近三月營收年增最高的{c['k']}個族群×各{c['m']}檔（挑{'營收最強' if c['pick']=='rev' else '成交值最大'}）{'、股價>'+str(c['ma'])+'日線' if c['ma'] else ''}、每月第9個交易日換" + tail
     if x == 'lowvol':
         return f"低波動：{c['lb']}日波動最低{c['n']}檔{'（且在季線上）' if c['trend'] else ''}、每月換" + tail
     if x == 'crash':

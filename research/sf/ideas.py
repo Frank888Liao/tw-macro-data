@@ -80,6 +80,21 @@ def sig(name):
             return (lu > 0) & (roll(np.nan_to_num(shift(lu)), 60, np.sum) == 0)
         if k == 'luvol':      # luvol_3：漲停且量 > 3 倍
             return (up >= 0.095) & (up <= 0.105) & (V > float(p[1]) * va)
+        if k == 'tvjump':     # tvjump_30：20 日均成交值排名，從 60 天前的 100 名外跳進前 30
+            t = np.nan_to_num(S['T20']); rk = CACHE('tvrank', lambda: (-t).argsort(1).argsort(1).astype(float))
+            return (rk < float(p[1])) & (shift(rk, 60) >= 100)
+        if k == 'rshi':       # 相對大盤強度創 120 日新高（個股÷加權指數），且個股本身離 120 日高點 >5%
+            rs = Cf / S['TXC'][:, None]; rsmax = roll(np.nan_to_num(rs), 120, np.max)
+            return (rs >= rsmax) & (Cf < rollmax(120) * 0.95)
+        if k == 'rshi2':      # 相對強度創新高＋個股也創 120 日新高
+            rs = Cf / S['TXC'][:, None]; rsmax = roll(np.nan_to_num(rs), 120, np.max)
+            return (rs >= rsmax) & (Cf >= rollmax(120))
+        if k == 'lupull':     # 10 天內有連 2 天漲停，之後回檔到 5 日線以下（等拉回再買）
+            lu = ((up >= 0.095) & (up <= 0.105)).astype(float); lu2 = lu * shift(lu)
+            had = roll(np.nan_to_num(lu2), 10, np.max) > 0
+            return had & (Cf < sma(5)) & (shift(Cf) >= shift(sma(5)))
+        if k == 'lowpos':     # 股價位階低（離 250 日高點 >40%）但近三月營收年增 >30% 且站上月線
+            y1, y3, h12 = revenue(); return (Cf < rollmax(250) * 0.6) & (y3 > 0.3) & (Cf > sma(20)) & (shift(Cf) <= shift(sma(20)))
         if k == 'limitdown':  # 跌停（≤−9.5%）隔天買
             return up <= -0.095
         if k == 'firsthi':    # 睽違：創 250 日新高，而且之前 120 天都沒有創
@@ -305,6 +320,39 @@ def grid_r5():
                                                                    ('tr12', 'tr15', 'tr18', 'tr20', 'ma20', 'ma40'), (2, 3, 4, 6, 8, 10, 15),
                                                                    (0, 0.08, 0.12), ('none', 'v1', 'm120'), (0, 60), (None, 0.0), (100, 150)):
         out.append(dict(fam='event', sig=s_, rk=rk, ex=ex, stop=stop, tp=0, n=n, mkt=mk, topk=topk, wt='eq', fma=fma, frev=frev, fmom=0))
+    return out
+
+def indrev(c):
+    """族群營收輪動：每月第 9 個交易日，把每個族群的近三月營收年增取中位數，挑最高的 k 個族群，每族群買 m 檔（依 met：營收年增最高／成交值最大）"""
+    S = _S(); T, N = S['Cf'].shape; ind = SP.industry(); y1, y3, h12 = revenue(); dd = days('m', 8); on = mkt(c['mkt'])
+    mf = sma(c['ma']) if c['ma'] else None; W = np.zeros((T, N)); cur = np.zeros(N)
+    for i in range(T):
+        if i in dd:
+            cur = np.zeros(N)
+            if on[i]:
+                ok = S['E'][i] & ~np.isnan(y3[i]); gs = {}
+                for j in np.where(ok)[0]: gs.setdefault(ind[j], []).append(j)
+                rk = sorted(((np.median(y3[i, js]), g) for g, js in gs.items() if len(js) >= 2), reverse=True)[:c['k']]
+                for _, g in rk:
+                    js = np.array(gs[g])
+                    if mf is not None: js = js[S['Cf'][i, js] > mf[i, js]]
+                    if not len(js): continue
+                    key = y3[i, js] if c['pick'] == 'rev' else np.nan_to_num(S['T20'][i, js])
+                    top = js[np.argsort(-key)[:c['m']]]; cur[top] = 1.0 / (c['k'] * c['m'])
+        elif c['mkt'] != 'none' and not on[i]: cur = np.zeros(N)
+        W[i] = cur
+    return W
+SP.FAM['indrev'] = indrev
+
+def grid_r7():
+    """第 7 輪新點子：成交值排名躍升、相對大盤強度創新高、漲停後等拉回、低位階＋營收、族群營收輪動"""
+    out = []
+    for s_, rk, ex, n, stop, mk, frev, topk in itertools.product(('tvjump_20', 'tvjump_40', 'rshi', 'rshi2', 'lupull', 'lowpos'), ('mom120', 'volr', 'liq'),
+                                                              ('tr10', 'tr15', 'tr20', 'h10', 'h20', 'h40', 'ma20', 'ma60'), (2, 3, 5, 10), (0, 0.1),
+                                                              ('none', 'v1'), (None, 0.0), (100, 150)):
+        out.append(dict(fam='event', sig=s_, rk=rk, ex=ex, stop=stop, tp=0, n=n, mkt=mk, topk=topk, wt='eq', frev=frev))
+    for k, m, pk, ma, mk, topk in itertools.product((1, 2, 3, 4), (1, 2, 3, 5), ('rev', 'liq'), (0, 20, 60), ('none', 'v1'), (100, 150)):
+        out.append(dict(fam='indrev', k=k, m=m, pick=pk, ma=ma, mkt=mk, topk=topk, wt='eq'))
     return out
 
 def grid_ideas():
