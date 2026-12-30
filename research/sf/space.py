@@ -230,3 +230,94 @@ def grid_big():
     return out
 
 def key(c): return '|'.join(f'{k}={c[k]}' for k in sorted(c))
+
+# ---------------- 追加：系統性大跌後買進、營收爆發 ----------------
+def crash(c):
+    """大盤觸發：單日跌 ≥x（trig=('d',x)）或 5 日跌 ≥x（('w',x)）→ 隔天開盤買 n 檔；
+    挑法 pick：mom120（之前最強）、fall5（這 5 天跌最多）、liq（成交值最大）、hi250（離一年高點最近）；
+    出場 ex：持有 h 天（'h10'）或大盤收盤站回 20 日線（'m20'，最多 60 天）。觸發期間再觸發不重複買。"""
+    Cf = _S['Cf']; T, N = Cf.shape; tx = _S['TXC']; kind, x = c['tk'], c['tx']; n = c['n']
+    pk = {'mom120': lambda: mom(120), 'fall5': lambda: -mom(5), 'liq': lambda: np.nan_to_num(_S['T20']), 'hi250': lambda: hi(250)}[c['pick']]()
+    m20 = E.sma(tx.reshape(-1, 1), 20).ravel(); W = np.zeros((T, N)); held = None; d0 = 0
+    for i in range(5, T):
+        if held is not None:
+            ex = c['ex']; age = i - d0
+            if (ex[0] == 'h' and age >= int(ex[1:])) or (ex == 'm20' and (tx[i] > m20[i] or age >= 60)): held = None
+        if held is None:
+            hit = (tx[i] / tx[i - 1] - 1 <= -x) if kind == 'd' else (tx[i] / tx[i - 5] - 1 <= -x)
+            if hit:
+                ok = np.where(_S['E'][i] & ~np.isnan(pk[i]))[0]
+                held = ok[np.argsort(-pk[i, ok])[:n]]; d0 = i
+        if held is not None and len(held): W[i, held] = 1.0 / n
+    return W
+
+def revenue():
+    """每月營收：回傳 (yoy1, yoy3, hi12) 三個矩陣，以「次月 11 日」當作可用日（保守）"""
+    def f():
+        import csv, os, datetime as dtm
+        ds = _S['dates']; T, N = _S['Cf'].shape; ix = {d: i for i, d in enumerate(ds)}
+        y1 = np.full((T, N), np.nan); y3 = y1.copy(); h12 = y1.copy()
+        for j, code in enumerate(_S['codes']):
+            p = os.path.join(E.D, 'revenue', code + '.csv')
+            if not os.path.exists(p): continue
+            rs = sorted(((int(r['revenue_year']), int(r['revenue_month']), float(r['revenue'] or 0)) for r in csv.DictReader(open(p))), key=lambda t: t[:2])
+            mp = {(a, b): v for a, b, v in rs}
+            for a, b, v in rs:
+                if v <= 0: continue
+                ny, nm = (a + (b == 12), b % 12 + 1); avail = f'{ny:04d}-{nm:02d}-11'
+                k = next((i for i in range(len(ds)) if ds[i] >= avail), None) if False else None
+                p1 = mp.get((a - 1, b))
+                yo1 = v / p1 - 1 if p1 else np.nan
+                last3 = [mp.get(((a * 12 + b - 1 - t) // 12, (a * 12 + b - 1 - t) % 12 + 1)) for t in range(3)]
+                prev3 = [mp.get(((a * 12 + b - 13 - t) // 12, (a * 12 + b - 13 - t) % 12 + 1)) for t in range(3)]
+                yo3 = sum(last3) / sum(prev3) - 1 if all(last3) and all(prev3) else np.nan
+                prev12 = [mp.get(((a * 12 + b - 2 - t) // 12, (a * 12 + b - 2 - t) % 12 + 1)) for t in range(11)]
+                hh = 1.0 if all(prev12) and v > max(prev12) else 0.0
+                # 找可用日的索引
+                lo, hi_ = 0, len(ds)
+                while lo < hi_:
+                    mid = (lo + hi_) // 2
+                    if ds[mid] < avail: lo = mid + 1
+                    else: hi_ = mid
+                if lo < T: y1[lo, j] = yo1; y3[lo, j] = yo3; h12[lo, j] = hh
+        ff = E.ffill
+        return ff(y1), ff(y3), ff(h12)
+    return C('rev', f)
+
+def rev(c):
+    """營收爆發：每月第 9 個交易日（營收都公布後）挑 營收年增（yoy1 單月／yoy3 近三月）> thr 的，
+    nh=1 再要求單月營收創 12 個月新高、ma>0 要求股價 > ma 日線；依年增率排前 n 名等權持有到下個月"""
+    Cf = _S['Cf']; T, N = Cf.shape; y1, y3, h12 = revenue(); met = y1 if c['met'] == 'yoy1' else y3
+    dd = days('m', 8); mf = sma(c['ma']) if c['ma'] else None; on = mkt(c['mkt']); n = c['n']; stop = c.get('stop', 0); cap = c.get('cap', 0)
+    W = np.zeros((T, N)); cur = np.zeros(N); ent = {}
+    for i in range(T):
+        if i in dd:
+            cur = np.zeros(N); ent = {}
+            if on[i]:
+                ok = _S['E'][i] & ~np.isnan(met[i]) & (met[i] > c['thr'])
+                if c['nh']: ok &= h12[i] == 1
+                if mf is not None: ok &= Cf[i] > mf[i]
+                idx = np.where(ok)[0]
+                for j in pick(idx[np.argsort(-met[i, idx])], n, cap): cur[j] = 1.0 / n; ent[j] = Cf[i, j]
+        elif c['mkt'] != 'none' and not on[i]: cur = np.zeros(N); ent = {}
+        elif stop and ent:
+            for j in list(ent):
+                if Cf[i, j] < ent[j] * (1 - stop): cur[j] = 0; del ent[j]
+        W[i] = cur
+    return W
+
+FAM.update({'crash': crash, 'rev': rev})
+
+def grid_extra():
+    out = []
+    for trig, pk, n, ex in itertools.product((('d', 0.04), ('d', 0.05), ('d', 0.07), ('w', 0.06), ('w', 0.08), ('w', 0.10)),
+                                            ('mom120', 'fall5', 'liq', 'hi250'), (3, 5, 10), ('h5', 'h10', 'h20', 'h40', 'm20')):
+        for topk in (60, 100, 150):
+            out.append(dict(fam='crash', tk=trig[0], tx=trig[1], pick=pk, n=n, ex=ex, topk=topk, wt='eq'))
+    for met, thr, nh, ma, n, mk in itertools.product(('yoy1', 'yoy3'), (0.2, 0.5, 1.0), (0, 1), (0, 20, 60), (3, 5, 10, 15), ('none', 'v1')):
+        for topk in (60, 100, 150):
+            for wt in ('eq', 'iv'):
+                for stop in (0, 0.1):
+                    for cap in (0, 2):
+                        out.append(dict(fam='rev', met=met, thr=thr, nh=nh, ma=ma, n=n, mkt=mk, topk=topk, wt=wt, stop=stop, cap=cap))
+    return out

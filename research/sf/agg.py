@@ -26,7 +26,7 @@ def sc(m): return min(m['P1'][0] - EW1, m['P2'][0] - EW2)
 def rsc(m): return min(m['P1'][0] / max(-m['P1'][1], 0.05), m['P2'][0] / max(-m['P2'][1], 0.05))
 for r in rows:
     r['score'] = sc(r['m']); r['rscore'] = rsc(r['m'])
-    r['ok'] = r['m']['P1'][1] > -0.6 and r['m']['P2'][1] > -0.6 and r['expo'] > 0.3
+    r['ok'] = r['m']['P1'][1] > -0.6 and r['m']['P2'][1] > -0.6 and (r['expo'] > 0.3 or r['cfg']['fam'] == 'crash')
 
 # ---- 鄰近參數 ----
 by = {SP.key(r['cfg']): r for r in rows}
@@ -112,21 +112,54 @@ print('第二階段完成', round(time.time() - t0), 's', flush=True)
 for r in stage2: r.update(res[SP.key(r['cfg'])])
 
 # ---- 名詞化與輸出 ----
-FAMN = {'rot': '輪動', 'trend': '個股趨勢', 'brk': '突破', 'dip': '拉回買進'}
+FAMN = {'rot': '輪動', 'trend': '個股趨勢', 'brk': '突破', 'dip': '拉回買進', 'crash': '大跌後買進', 'rev': '營收爆發'}
 KN = {'mom': '漲幅', 'momskip': '漲幅(跳過近20天)', 'ramom': '漲幅÷波動', 'hi': '離N日新高', 'madist': '站上均線幅度'}
 MK = {'none': '無大盤濾網', 'v1': '大盤v1濾網', 'm120': '大盤120日線', 'm20': '大盤月線', 'm200': '大盤200日線'}
 def name(c):
-    x = c['fam']; tail = f"｜股票池前{c.get('topk',100)}｜{'波動倒數加權' if c.get('wt')=='iv' else '等權'}{'｜同產業≤'+str(c['cap']) if c.get('cap') else ''}{'｜停損'+str(int(c['stop']*100))+'%' if c.get('stop') else ''}｜{MK[c['mkt']]}"
+    x = c['fam']; tail = f"｜股票池前{c.get('topk',100)}｜{'波動倒數加權' if c.get('wt')=='iv' else '等權'}{'｜同產業≤'+str(c['cap']) if c.get('cap') else ''}{'｜停損'+str(int(c['stop']*100))+'%' if c.get('stop') else ''}｜{MK[c.get('mkt','none')]}"
     if x == 'rot': return f"輪動：{KN[c['kind']]}{c['lb']}日 前{c['n']}名、{'每月' if c['freq']=='m' else '每週'}換股{'、個股>'+str(c['ma'])+'日線' if c['ma'] else ''}" + tail
     if x == 'trend': return f"個股趨勢：站上{c['ma']}日線持有、跌破×(1−{int(c['buf']*100)}%)出場、最多{c['n']}檔、依{KN[c['rk']]}{c['rlb']}日挑" + tail
     if x == 'brk': return f"突破：創{c['hi']}日新高＋量>{c['vm']}倍、跌破{c['ex']}日線出場{'、停損'+str(int(c['stop']*100))+'%' if c['stop'] else ''}、最多{c['n']}檔" + tail
+    if x == 'crash':
+        t = (c['tk'], c['tx']); PK = {'mom120': '之前最強', 'fall5': '跌最多', 'liq': '成交值最大', 'hi250': '離一年高點最近'}
+        return f"大跌後買進：大盤{'單日' if t[0]=='d' else '5日'}跌≥{int(t[1]*100)}% → 買{PK[c['pick']]}的{c['n']}檔、{'持有'+c['ex'][1:]+'天' if c['ex'][0]=='h' else '大盤站回月線出場'}｜股票池前{c.get('topk',100)}"
+    if x == 'rev':
+        return f"營收爆發：{'單月' if c['met']=='yoy1' else '近三月'}營收年增>{int(c['thr']*100)}%{'、創12月新高' if c['nh'] else ''}{'、股價>'+str(c['ma'])+'日線' if c['ma'] else ''}、前{c['n']}名、每月第9個交易日換股" + tail
     k = f"乖離<−{int(c['k']*100)}%" if c['k'] < 1 else f"RSI2<{int(c['k'])}"
     return f"拉回買進：{'站上'+str(c['long'])+'日線、' if c['long'] else ''}{k}、出場 {c['ex']}、最多{c['n']}檔" + tail
+EWR = None
+def riskm(ret, bench_ret=None):
+    r = np.array(ret); r = r[~np.isnan(r)]
+    if len(r) < 60: return {}
+    eq = np.cumprod(1 + r); pk = np.maximum.accumulate(eq); dd = eq / pk - 1
+    yrs = len(r) / 245; cagr = eq[-1] ** (1 / yrs) - 1; mdd = dd.min()
+    dn = r[r < 0]; dsd = np.sqrt((np.minimum(r, 0) ** 2).mean()) * np.sqrt(245)
+    # 最長水下天數（回到前高要多久）
+    under, longest = 0, 0
+    for x in dd:
+        under = under + 1 if x < 0 else 0; longest = max(longest, under)
+    m = {}
+    # 月報酬：每 21 天一段
+    mr = [np.prod(1 + r[k:k + 21]) - 1 for k in range(0, len(r) - 20, 21)]
+    out = dict(sortino=round(cagr / dsd, 2) if dsd > 0 else None, calmar=round(cagr / abs(mdd), 2) if mdd < 0 else None,
+               vol=round(float(r.std() * np.sqrt(245)), 3), var95=round(float(np.percentile(r, 5)), 4),
+               es95=round(float(r[r <= np.percentile(r, 5)].mean()), 4), ulcer=round(float(np.sqrt((dd ** 2).mean())), 3),
+               hit_m=round(float(np.mean(np.array(mr) > 0)), 2), pf=round(float(r[r > 0].sum() / -dn.sum()), 2) if len(dn) else None,
+               skew=round(float(((r - r.mean()) ** 3).mean() / r.std() ** 3), 2), recover_days=int(longest))
+    if bench_ret is not None:
+        b = np.array(bench_ret[:len(r)]); n = min(len(b), len(r)); b, rr = b[:n], r[:n]
+        out['beta'] = round(float(np.cov(rr, b)[0, 1] / b.var()), 2)
+        up, dw = b > 0, b < 0
+        out['up_cap'] = round(float(rr[up].mean() / b[up].mean()), 2); out['down_cap'] = round(float(rr[dw].mean() / b[dw].mean()), 2)
+    return out
+import strat as St
+_S100 = SSK[100]; _eb = E.run(_S100, St.ew(_S100), 1.0, '2016-01-04', None)['eq']; EWR = (_eb[1:] / _eb[:-1] - 1)
+for r in stage2: r['risk'] = riskm(r['ret'], EWR)
 fin = sorted(stage2, key=lambda r: -r['final'])
 def pub(r):
     return dict(name=name(r['cfg']), cfg=r['cfg'], P1=r['m']['P1'], P2=r['m']['P2'], H=r['m'].get('H'), expo=r['expo'], turn=r['turn'],
                 score=round(r['score'], 4), nb_med=round(r['nb_med'], 4), nb_n=r['nb_n'], cost2=round(r['cost2'], 4),
-                sub_med=round(r['sub_med'], 4), sub_p20=round(r['sub_p20'], 4), off_min=r['off_min'], final=round(r['final'], 4), lots=r['lots'])
+                sub_med=round(r['sub_med'], 4), sub_p20=round(r['sub_p20'], 4), off_min=r['off_min'], final=round(r['final'], 4), lots=r['lots'], risk=r.get('risk', {}))
 top = [pub(r) for r in fin[:100]]
 lots_ok = [pub(r) for r in fin if r['lots']['P1'][2] >= 0.7 and r['lots']['P2'][2] >= 0.6][:30]
 
@@ -145,7 +178,9 @@ blends.sort(key=lambda x: -x['rscore'])
 fam_best = {}
 for r in fin:
     fam_best.setdefault(r['cfg']['fam'], pub(r))
-summary = dict(generated=time.strftime('%Y-%m-%d %H:%M'), n_total=len(rows), bench=bench, periods=SW.PER,
+crash_rows = sorted([r for r in rows if r['cfg']['fam'] == 'crash'], key=lambda r: -min(r['m']['P1'][0], r['m']['P2'][0]))[:15]
+crash_top = [dict(name=name(r['cfg']), cfg=r['cfg'], P1=r['m']['P1'], P2=r['m']['P2'], H=r['m'].get('H'), expo=r['expo']) for r in crash_rows]
+summary = dict(crash_top=crash_top, generated=time.strftime('%Y-%m-%d %H:%M'), n_total=len(rows), bench=bench, periods=SW.PER,
                top=top, lots_ok=lots_ok, fam_best=fam_best, blends=blends[:20])
 json.dump(summary, open(os.path.join(OUT, 'summary.json'), 'w'), ensure_ascii=False, indent=1)
 pc = lambda x: f"{x[0]*100:.1f}%／{x[1]*100:.0f}%" if x else '—'
@@ -155,11 +190,20 @@ L = [f"# 個股期策略大掃描結果（{summary['generated']}）", '',
      '## 前 30 名（不限金額）', '', '| # | 策略 | P1 | P2 | H（驗證） | 最終分數 | 隨機股票池中位 | 20 萬整數口 P2（買到） |', '|---|---|---|---|---|---|---|---|']
 for i, r in enumerate(top[:30], 1):
     L.append(f"| {i} | {r['name']} | {pc(r['P1'])} | {pc(r['P2'])} | {pc(r['H'])} | {r['final']*100:+.1f}% | {r['sub_med']*100:+.1f}% | {pc(r['lots']['P2'])}（{r['lots']['P2'][2]*100:.0f}%） |")
+L += ['', '## 前 15 名的風險指標（全期 2016 起）', '', '索提諾＝報酬÷下跌波動；卡瑪＝年化÷最大回撤；最差 5% 日＝VaR95；尾端平均＝ES95；潰瘍指數＝回撤深度×時間；回本天數＝最長水下；β 與上漲／下跌捕獲率對照等權持有（下跌捕獲 <1 代表跌得比大盤少）。', '',
+      '| # | 索提諾 | 卡瑪 | 年化波動 | 最差5%日 | 尾端平均 | 潰瘍 | 月勝率 | 獲利因子 | 偏態 | 最長回本(天) | β | 上漲捕獲 | 下跌捕獲 |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']
+for i, r in enumerate(top[:15], 1):
+    k = r['risk']
+    if not k: continue
+    L.append(f"| {i} | {k['sortino']} | {k['calmar']} | {k['vol']*100:.0f}% | {k['var95']*100:.1f}% | {k['es95']*100:.1f}% | {k['ulcer']} | {k['hit_m']*100:.0f}% | {k['pf']} | {k['skew']} | {k['recover_days']} | {k.get('beta')} | {k.get('up_cap')} | {k.get('down_cap')} |")
 L += ['', '## 20 萬買得到的（整數口、買到比例 P1≥70%、P2≥60%）', '', '| # | 策略 | 20 萬 P1 | 20 萬 P2 | 20 萬 H | 理想 P1 | 理想 P2 | 最終分數 |', '|---|---|---|---|---|---|---|---|']
 for i, r in enumerate(lots_ok[:20], 1):
     L.append(f"| {i} | {r['name']} | {pc(r['lots']['P1'])} | {pc(r['lots']['P2'])} | {pc(r['lots']['H'])} | {pc(r['P1'])} | {pc(r['P2'])} | {r['final']*100:+.1f}% |")
 L += ['', '## 各家族最佳', '']
 for f, r in fam_best.items(): L.append(f"- {FAMN[f]}：{r['name']}｜P1 {pc(r['P1'])}、P2 {pc(r['P2'])}、H {pc(r['H'])}｜最終 {r['final']*100:+.1f}%")
+if crash_top:
+    L += ['', '## 大跌後買進（只在大跌時進場，大部分時間空手；用年化本身排，不和等權比）', '', '| 策略 | P1 | P2 | H | 平均曝險 |', '|---|---|---|---|---|']
+    for r in crash_top[:10]: L.append(f"| {r['name']} | {pc(r['P1'])} | {pc(r['P2'])} | {pc(r['H'])} | {r['expo']*100:.0f}% |")
 L += ['', '## 兩兩組合（各半資金）前 10，依風險調整分數', '']
 for b in blends[:10]: L.append(f"- {b['a']} ＋ {b['b']}｜P1 {pc(b['P1'])}、P2 {pc(b['P2'])}、H {pc(b['H'])}｜相關 {b['corr']}")
 open(os.path.join(OUT, 'summary.md'), 'w').write('\n'.join(L) + '\n')

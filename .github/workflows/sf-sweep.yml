@@ -5,9 +5,12 @@ on:
       topn:
         description: "第二階段每種排名取幾組"
         default: "300"
+      grid:
+        description: "big＝輪動/趨勢/突破/拉回；extra＝大跌後買進/營收爆發"
+        default: "big"
 permissions:
   contents: write
-concurrency: sf-sweep
+concurrency: sf-sweep-${{ github.event.inputs.grid || 'big' }}
 jobs:
   sweep:
     runs-on: ubuntu-latest
@@ -24,6 +27,8 @@ jobs:
       - run: pip install numpy
       - name: 掃描 shard ${{ matrix.shard }}
         working-directory: research/sf
+        env:
+          SF_GRID: ${{ github.event.inputs.grid || 'big' }}
         run: python3 -W ignore sweep.py ${{ matrix.shard }} 20 out
       - uses: actions/upload-artifact@v4
         with:
@@ -49,12 +54,12 @@ jobs:
         working-directory: research/sf
         env:
           TOPN: ${{ github.event.inputs.topn || '300' }}
-        run: python3 -W ignore agg.py all ../../results/sf_sweep
+        run: python3 -W ignore agg.py all ../../results/sf_sweep_${{ github.event.inputs.grid || 'big' }}
       - name: 存回 repo
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A results/sf_sweep
+          git add -A results
           if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
           git commit -m "sf sweep $(TZ=Asia/Taipei date +%F_%H%M)"
           for i in 1 2 3 4 5; do
