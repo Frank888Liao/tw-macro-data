@@ -1,0 +1,166 @@
+"""彙整掃描結果＋第二階段穩健性檢查
+用法：python3 agg.py <shard 結果資料夾> <輸出資料夾>
+步驟：
+ 1. 讀所有 shard，和等權持有比：超額＝年化 − 等權年化；分數＝min(P1 超額, P2 超額)；另算風險調整分數＝min(年化/|回撤|)
+ 2. 鄰近參數：同家族只差一個參數一格的組合，取分數中位數 → 穩健分數＝min(自己, 鄰居中位)
+ 3. 前 N 名重跑：隨機抽一半股票池 ×16、成本加倍、換股日偏移（月換股）→ 最終分數取最差
+ 4. 保留驗證期 H（2025 起）只報告，不參與挑選；20 萬整數口版本；前幾名兩兩組合
+"""
+import sys, os, json, glob, numpy as np, time
+from multiprocessing import Pool
+import sfeng as E, space as SP, sweep as SW
+
+SRC, OUT = sys.argv[1], sys.argv[2]
+TOPN = int(os.environ.get('TOPN', 300))
+os.makedirs(OUT, exist_ok=True)
+bench = json.load(open(glob.glob(os.path.join(SRC, '**', 'bench.json'), recursive=True)[0]))['ew']
+rows = []
+for f in glob.glob(os.path.join(SRC, '**', 'shard_*.jsonl'), recursive=True):
+    for l in open(f):
+        r = json.loads(l)
+        if 'err' in r or 'P1' not in r['m'] or 'P2' not in r['m']: continue
+        rows.append(r)
+print('讀到', len(rows), '組', flush=True)
+EW1, EW2 = bench['P1'][0], bench['P2'][0]
+def sc(m): return min(m['P1'][0] - EW1, m['P2'][0] - EW2)
+def rsc(m): return min(m['P1'][0] / max(-m['P1'][1], 0.05), m['P2'][0] / max(-m['P2'][1], 0.05))
+for r in rows:
+    r['score'] = sc(r['m']); r['rscore'] = rsc(r['m'])
+    r['ok'] = r['m']['P1'][1] > -0.6 and r['m']['P2'][1] > -0.6 and r['expo'] > 0.3
+
+# ---- 鄰近參數 ----
+by = {SP.key(r['cfg']): r for r in rows}
+vals = {}
+for r in rows:
+    for k, v in r['cfg'].items(): vals.setdefault((r['cfg']['fam'], k), set()).add(v if not isinstance(v, list) else tuple(v))
+order = {kk: sorted(v, key=lambda x: (str(type(x)), x)) for kk, v in vals.items()}
+def neighbors(c):
+    out = []
+    for k, v in c.items():
+        if k == 'fam': continue
+        o = order[(c['fam'], k)]
+        if len(o) < 2: continue
+        i = o.index(v)
+        for d in (-1, 1):
+            if 0 <= i + d < len(o):
+                c2 = dict(c); c2[k] = o[i + d]; r2 = by.get(SP.key(c2))
+                if r2: out.append(r2)
+    return out
+cand = sorted([r for r in rows if r['ok']], key=lambda r: -r['score'])[:6000]
+for r in cand:
+    nb = neighbors(r['cfg']); r['nb_n'] = len(nb)
+    r['nb_med'] = float(np.median([x['score'] for x in nb])) if nb else -9
+    r['nb_r'] = float(np.median([x['rscore'] for x in nb])) if nb else -9
+    r['robust'] = min(r['score'], r['nb_med'])
+print('鄰近參數完成', flush=True)
+
+# 取前 TOPN（報酬型）＋前 TOPN（風險調整型），每個家族＋排名方式最多 60 組，避免全是同一種
+def diverse(lst, keyf, n, per=60):
+    out, cnt, seen = [], {}, set()
+    for r in sorted(lst, key=keyf):
+        g = (r['cfg']['fam'], r['cfg'].get('kind', r['cfg'].get('rk', '')))
+        if cnt.get(g, 0) >= per or SP.key(r['cfg']) in seen: continue
+        cnt[g] = cnt.get(g, 0) + 1; out.append(r); seen.add(SP.key(r['cfg']))
+        if len(out) >= n: break
+    return out
+A = diverse(cand, lambda r: -r['robust'], TOPN)
+for r in cand: r['rrobust'] = min(r['rscore'], r['nb_r'])
+B = diverse(cand, lambda r: -r['rrobust'], TOPN)
+stage2, seen = [], set()
+for r in A + B:
+    k = SP.key(r['cfg'])
+    if k not in seen: seen.add(k); stage2.append(r)
+print('第二階段', len(stage2), '組', flush=True)
+
+# ---- 第二階段重跑 ----
+base = E.load(); SSK = {k: E.prep(dict(base), k) for k in (60, 100, 150)}
+rng = np.random.default_rng(2026); N = len(base['codes']); MASKS = [rng.random(N) < 0.5 for _ in range(16)]
+def per_metrics(S, W, cost=None):
+    old = E.COST
+    if cost: E.COST = cost
+    r = E.run(S, W, 1.0, '2016-01-04', None); E.COST = old
+    ds = S['dates'][S['dates'].index('2016-01-04'):][:len(r['eq'])]
+    return SW.metrics(r['eq'], ds), r
+def stage2_one(r):
+    c = r['cfg']; S0 = SSK[c.get('topk', 100)]; out = {}
+    SP.init(S0)
+    W = SP.build(c)
+    m2, _ = per_metrics(S0, W, cost=E.COST * 2); out['cost2'] = sc(m2)
+    subs = []
+    for mk in MASKS:
+        S = dict(S0); S['E'] = S0['E'] & mk[None, :]; SP.init(S)
+        m, _ = per_metrics(S, SP.build(c)); subs.append((sc(m), rsc(m)))
+    subs = np.array(subs); out['sub_med'] = float(np.median(subs[:, 0])); out['sub_p20'] = float(np.percentile(subs[:, 0], 20))
+    out['sub_r_med'] = float(np.median(subs[:, 1]))
+    offs = []
+    if c['fam'] == 'rot' and c['freq'] == 'm':
+        for off in (5, 10, 15):
+            SP.init(S0); m, _ = per_metrics(S0, SP.build(dict(c, off=off))); offs.append(sc(m))
+    out['off_min'] = float(min(offs)) if offs else None
+    SP.init(S0); W = SP.build(c)
+    l1 = E.run_lots(S0, W, d0='2016-01-04', d1='2020-12-31'); l2 = E.run_lots(S0, W, d0='2021-01-01', d1='2024-12-31'); l3 = E.run_lots(S0, W, d0='2025-01-01')
+    out['lots'] = {k: [round(x['cagr'], 4), round(x['mdd'], 4), round(x['fill'], 3)] for k, x in (('P1', l1), ('P2', l2), ('H', l3))}
+    _, full = per_metrics(S0, W)
+    eq = full['eq']; out['ret'] = (eq[1:] / eq[:-1] - 1).round(6).tolist()
+    worst = [r['score'], r['nb_med'], out['cost2'], out['sub_p20']] + ([out['off_min']] if out['off_min'] is not None else [])
+    out['final'] = float(min(worst))
+    return SP.key(c), out
+t0 = time.time()
+with Pool(os.cpu_count() or 2) as P:
+    res = dict(P.imap_unordered(stage2_one, stage2, chunksize=2))
+print('第二階段完成', round(time.time() - t0), 's', flush=True)
+for r in stage2: r.update(res[SP.key(r['cfg'])])
+
+# ---- 名詞化與輸出 ----
+FAMN = {'rot': '輪動', 'trend': '個股趨勢', 'brk': '突破', 'dip': '拉回買進'}
+KN = {'mom': '漲幅', 'momskip': '漲幅(跳過近20天)', 'ramom': '漲幅÷波動', 'hi': '離N日新高', 'madist': '站上均線幅度'}
+MK = {'none': '無大盤濾網', 'v1': '大盤v1濾網', 'm120': '大盤120日線', 'm20': '大盤月線', 'm200': '大盤200日線'}
+def name(c):
+    x = c['fam']; tail = f"｜股票池前{c.get('topk',100)}｜{'波動倒數加權' if c.get('wt')=='iv' else '等權'}{'｜同產業≤'+str(c['cap']) if c.get('cap') else ''}{'｜停損'+str(int(c['stop']*100))+'%' if c.get('stop') else ''}｜{MK[c['mkt']]}"
+    if x == 'rot': return f"輪動：{KN[c['kind']]}{c['lb']}日 前{c['n']}名、{'每月' if c['freq']=='m' else '每週'}換股{'、個股>'+str(c['ma'])+'日線' if c['ma'] else ''}" + tail
+    if x == 'trend': return f"個股趨勢：站上{c['ma']}日線持有、跌破×(1−{int(c['buf']*100)}%)出場、最多{c['n']}檔、依{KN[c['rk']]}{c['rlb']}日挑" + tail
+    if x == 'brk': return f"突破：創{c['hi']}日新高＋量>{c['vm']}倍、跌破{c['ex']}日線出場{'、停損'+str(int(c['stop']*100))+'%' if c['stop'] else ''}、最多{c['n']}檔" + tail
+    k = f"乖離<−{int(c['k']*100)}%" if c['k'] < 1 else f"RSI2<{int(c['k'])}"
+    return f"拉回買進：{'站上'+str(c['long'])+'日線、' if c['long'] else ''}{k}、出場 {c['ex']}、最多{c['n']}檔" + tail
+fin = sorted(stage2, key=lambda r: -r['final'])
+def pub(r):
+    return dict(name=name(r['cfg']), cfg=r['cfg'], P1=r['m']['P1'], P2=r['m']['P2'], H=r['m'].get('H'), expo=r['expo'], turn=r['turn'],
+                score=round(r['score'], 4), nb_med=round(r['nb_med'], 4), nb_n=r['nb_n'], cost2=round(r['cost2'], 4),
+                sub_med=round(r['sub_med'], 4), sub_p20=round(r['sub_p20'], 4), off_min=r['off_min'], final=round(r['final'], 4), lots=r['lots'])
+top = [pub(r) for r in fin[:100]]
+lots_ok = [pub(r) for r in fin if r['lots']['P1'][2] >= 0.7 and r['lots']['P2'][2] >= 0.6][:30]
+
+# 兩兩組合（前 25 名、不同家族或不同排名方式）
+blends = []
+T25 = fin[:25]
+for i in range(len(T25)):
+    for j in range(i + 1, len(T25)):
+        a, b = np.array(T25[i]['ret']), np.array(T25[j]['ret']); n = min(len(a), len(b)); r = (a[:n] + b[:n]) / 2
+        eq = np.concatenate([[1], np.cumprod(1 + r)])
+        ds = SSK[100]['dates'][SSK[100]['dates'].index('2016-01-04'):][:len(eq)]
+        m = SW.metrics(eq, ds); corr = float(np.corrcoef(a[:n], b[:n])[0, 1])
+        blends.append(dict(a=name(T25[i]['cfg']), b=name(T25[j]['cfg']), P1=m['P1'], P2=m['P2'], H=m.get('H'), corr=round(corr, 2), rscore=round(rsc(m), 3)))
+blends.sort(key=lambda x: -x['rscore'])
+
+fam_best = {}
+for r in fin:
+    fam_best.setdefault(r['cfg']['fam'], pub(r))
+summary = dict(generated=time.strftime('%Y-%m-%d %H:%M'), n_total=len(rows), bench=bench, periods=SW.PER,
+               top=top, lots_ok=lots_ok, fam_best=fam_best, blends=blends[:20])
+json.dump(summary, open(os.path.join(OUT, 'summary.json'), 'w'), ensure_ascii=False, indent=1)
+pc = lambda x: f"{x[0]*100:.1f}%／{x[1]*100:.0f}%" if x else '—'
+L = [f"# 個股期策略大掃描結果（{summary['generated']}）", '',
+     f"共 {len(rows)} 組參數。對照：等權持有 P1 {pc(bench['P1'])}、P2 {pc(bench['P2'])}、H {pc(bench['H'])}。",
+     '挑選只用 P1（2016–2020）、P2（2021–2024）；H（2025 起）是事後驗證。最終分數＝各項檢查中最差的超額報酬（自己、鄰近參數、成本加倍、隨機股票池第 20 百分位、換股日偏移）。', '',
+     '## 前 30 名（不限金額）', '', '| # | 策略 | P1 | P2 | H（驗證） | 最終分數 | 隨機股票池中位 | 20 萬整數口 P2（買到） |', '|---|---|---|---|---|---|---|---|']
+for i, r in enumerate(top[:30], 1):
+    L.append(f"| {i} | {r['name']} | {pc(r['P1'])} | {pc(r['P2'])} | {pc(r['H'])} | {r['final']*100:+.1f}% | {r['sub_med']*100:+.1f}% | {pc(r['lots']['P2'])}（{r['lots']['P2'][2]*100:.0f}%） |")
+L += ['', '## 20 萬買得到的（整數口、買到比例 P1≥70%、P2≥60%）', '', '| # | 策略 | 20 萬 P1 | 20 萬 P2 | 20 萬 H | 理想 P1 | 理想 P2 | 最終分數 |', '|---|---|---|---|---|---|---|---|']
+for i, r in enumerate(lots_ok[:20], 1):
+    L.append(f"| {i} | {r['name']} | {pc(r['lots']['P1'])} | {pc(r['lots']['P2'])} | {pc(r['lots']['H'])} | {pc(r['P1'])} | {pc(r['P2'])} | {r['final']*100:+.1f}% |")
+L += ['', '## 各家族最佳', '']
+for f, r in fam_best.items(): L.append(f"- {FAMN[f]}：{r['name']}｜P1 {pc(r['P1'])}、P2 {pc(r['P2'])}、H {pc(r['H'])}｜最終 {r['final']*100:+.1f}%")
+L += ['', '## 兩兩組合（各半資金）前 10，依風險調整分數', '']
+for b in blends[:10]: L.append(f"- {b['a']} ＋ {b['b']}｜P1 {pc(b['P1'])}、P2 {pc(b['P2'])}、H {pc(b['H'])}｜相關 {b['corr']}")
+open(os.path.join(OUT, 'summary.md'), 'w').write('\n'.join(L) + '\n')
+print('完成', OUT)
