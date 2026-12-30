@@ -4,7 +4,7 @@
 選策略只看 P1、P2；H 是事後驗證用，避免挑到「剛好近兩年運氣好」的。"""
 import sys, os, json, time, numpy as np
 from multiprocessing import Pool
-import sfeng as E, space as SP
+import sfeng as E, space as SP, ideas as ID
 
 PER = {'P1': ('2016-01-04', '2020-12-31'), 'P2': ('2021-01-01', '2024-12-31'), 'H': ('2025-01-01', '2099-12-31')}
 S = None; SS = {}
@@ -47,7 +47,7 @@ if __name__ == '__main__':
     base = E.load()
     for k in (60, 100, 150): SS[k] = E.prep(dict(base), k)
     S = SS[100]; SP.init(S)
-    G = SP.grid_extra() if os.environ.get('SF_GRID') == 'extra' else SP.grid_big(); mine = [c for i, c in enumerate(G) if i % of == shard][:lim]
+    G = {'extra': SP.grid_extra, 'ideas': ID.grid_ideas}.get(os.environ.get('SF_GRID'), SP.grid_big)(); mine = [c for i, c in enumerate(G) if i % of == shard][:lim]
     # 同一個 topk 放在一起跑，少換快取
     mine.sort(key=lambda c: c.get('topk', 100))
     # 對照組

@@ -8,7 +8,7 @@
 """
 import sys, os, json, glob, numpy as np, time
 from multiprocessing import Pool
-import sfeng as E, space as SP, sweep as SW
+import sfeng as E, space as SP, sweep as SW, ideas as ID
 
 SRC, OUT = sys.argv[1], sys.argv[2]
 TOPN = int(os.environ.get('TOPN', 300))
@@ -26,7 +26,7 @@ def sc(m): return min(m['P1'][0] - EW1, m['P2'][0] - EW2)
 def rsc(m): return min(m['P1'][0] / max(-m['P1'][1], 0.05), m['P2'][0] / max(-m['P2'][1], 0.05))
 for r in rows:
     r['score'] = sc(r['m']); r['rscore'] = rsc(r['m'])
-    r['ok'] = r['m']['P1'][1] > -0.6 and r['m']['P2'][1] > -0.6 and (r['expo'] > 0.3 or r['cfg']['fam'] == 'crash')
+    r['ok'] = r['m']['P1'][1] > -0.6 and r['m']['P2'][1] > -0.6 and r['expo'] > 0.3
 
 # ---- 鄰近參數 ----
 by = {SP.key(r['cfg']): r for r in rows}
@@ -112,7 +112,7 @@ print('第二階段完成', round(time.time() - t0), 's', flush=True)
 for r in stage2: r.update(res[SP.key(r['cfg'])])
 
 # ---- 名詞化與輸出 ----
-FAMN = {'rot': '輪動', 'trend': '個股趨勢', 'brk': '突破', 'dip': '拉回買進', 'crash': '大跌後買進', 'rev': '營收爆發'}
+FAMN = {'rot': '輪動', 'trend': '個股趨勢', 'brk': '突破', 'dip': '拉回買進', 'crash': '大跌後買進', 'rev': '營收爆發', 'event': '個股事件', 'mevent': '大盤事件', 'season': '季節性', 'cal': '日曆效應', 'indmom': '族群動能', 'lowvol': '低波動'}
 KN = {'mom': '漲幅', 'momskip': '漲幅(跳過近20天)', 'ramom': '漲幅÷波動', 'hi': '離N日新高', 'madist': '站上均線幅度'}
 MK = {'none': '無大盤濾網', 'v1': '大盤v1濾網', 'm120': '大盤120日線', 'm20': '大盤月線', 'm200': '大盤200日線'}
 def name(c):
@@ -120,6 +120,29 @@ def name(c):
     if x == 'rot': return f"輪動：{KN[c['kind']]}{c['lb']}日 前{c['n']}名、{'每月' if c['freq']=='m' else '每週'}換股{'、個股>'+str(c['ma'])+'日線' if c['ma'] else ''}" + tail
     if x == 'trend': return f"個股趨勢：站上{c['ma']}日線持有、跌破×(1−{int(c['buf']*100)}%)出場、最多{c['n']}檔、依{KN[c['rk']]}{c['rlb']}日挑" + tail
     if x == 'brk': return f"突破：創{c['hi']}日新高＋量>{c['vm']}倍、跌破{c['ex']}日線出場{'、停損'+str(int(c['stop']*100))+'%' if c['stop'] else ''}、最多{c['n']}檔" + tail
+    SN = {'vol': '量>{1}倍且收紅漲≥3%', 'volhi': '量>{1}倍且創{2}日新高', 'dry': '量縮到120日最低後突破20日高', 'cross': '站上{1}日線(之前10天在線下)',
+          'gc': '{1}日線上穿{2}日線', 'box': '{1}日箱型(<20%)突破', 'squeeze': '布林收斂後突破上軌', 'gap': '跳空>{1}%且收紅', 'limitup': '漲停{1}天',
+          'red': '連{1}天收漲', 'bottom': '離一年低點反彈{1}%', 'rs': '抗跌股(大盤站回月線那天)', 'hammer': '長下影(跌10天後)', 'limitdown': '跌停隔天買',
+          'firsthi': '睽違半年再創一年新高', 'revacc': '營收年增連3月加速>20%', 'revlag': '營收年增>30%但股價落後', 'obv': 'OBV創新高但股價還沒'}
+    if x == 'event':
+        p = c['sig'].split('_'); t = SN[p[0]]
+        for k_ in range(1, len(p)): t = t.replace('{' + str(k_) + '}', p[k_])
+        EX = {'h': '持有{}天', 'ma': '跌破{}日線', 'tr': '從高點回落{}%'}
+        ex = c['ex']; e = EX['ma' if ex.startswith('ma') else 'tr' if ex.startswith('tr') else 'h'].format(ex.lstrip('hmatr'))
+        return f"事件：{t}→進場，依{ {'volr':'量比','mom120':'120日漲幅','lowvol':'低波動'}[c['rk']] }挑、最多{c['n']}檔、{e}出場{'、停損'+str(int(c['stop']*100))+'%' if c['stop'] else ''}{'、停利'+str(int(c['tp']*100))+'%' if c['tp'] else ''}" + tail
+    if x == 'mevent':
+        TR = {'tx1': '大盤單日跌≥{}%', 'tx5': '大盤5日跌≥{}%', 'tx20': '大盤20日跌≥{}%', 'mr': '融資維持率<{}', 'mcut': '融資20日內減少≥{}%'}
+        a, b = c['trig'].split('_'); PK = {'mom120': '之前最強', 'fall': '跌最多', 'liq': '成交值最大', 'lowvol': '最低波動'}
+        return f"大盤事件：{TR[a].format(b)} → 買{PK[c['pick']]}的{c['n']}檔、{'持有'+c['ex'][1:]+'天' if c['ex'][0]=='h' else '大盤站回月線出場'}"
+    if x == 'season':
+        if c['kind'] == 'theme': return f"季節性：{c['theme']}（{','.join(c['theme_codes']) if c.get('theme_codes') else ''}）每年{c['m0']}月起持有{c['L']}個月"
+        return f"季節性（走動式）：每月挑歷史同月最強的{c['k']}個族群×各{c['m']}檔（平均>{int(c['thr']*100)}%、至少{c['minyr']}年資料）"
+    if x == 'cal':
+        return f"日曆：春節前{c['n']}天買動能前10、節後{c['after']}天出" if c['kind'] == 'cny' else f"日曆：月底前{c['a']}天到月初第{c['b']}天持有成交值前20"
+    if x == 'indmom':
+        return f"族群動能：{c['lb']}日最強的{c['k']}個族群×各{c['m']}檔、每月換" + tail
+    if x == 'lowvol':
+        return f"低波動：{c['lb']}日波動最低{c['n']}檔{'（且在季線上）' if c['trend'] else ''}、每月換" + tail
     if x == 'crash':
         t = (c['tk'], c['tx']); PK = {'mom120': '之前最強', 'fall5': '跌最多', 'liq': '成交值最大', 'hi250': '離一年高點最近'}
         return f"大跌後買進：大盤{'單日' if t[0]=='d' else '5日'}跌≥{int(t[1]*100)}% → 買{PK[c['pick']]}的{c['n']}檔、{'持有'+c['ex'][1:]+'天' if c['ex'][0]=='h' else '大盤站回月線出場'}｜股票池前{c.get('topk',100)}"
@@ -178,7 +201,7 @@ blends.sort(key=lambda x: -x['rscore'])
 fam_best = {}
 for r in fin:
     fam_best.setdefault(r['cfg']['fam'], pub(r))
-crash_rows = sorted([r for r in rows if r['cfg']['fam'] == 'crash'], key=lambda r: -min(r['m']['P1'][0], r['m']['P2'][0]))[:15]
+crash_rows = sorted([r for r in rows if r['expo'] <= 0.3 and r['m']['P1'][0] > 0 and r['m']['P2'][0] > 0], key=lambda r: -min(r['m']['P1'][0], r['m']['P2'][0]))[:20]
 crash_top = [dict(name=name(r['cfg']), cfg=r['cfg'], P1=r['m']['P1'], P2=r['m']['P2'], H=r['m'].get('H'), expo=r['expo']) for r in crash_rows]
 summary = dict(crash_top=crash_top, generated=time.strftime('%Y-%m-%d %H:%M'), n_total=len(rows), bench=bench, periods=SW.PER,
                top=top, lots_ok=lots_ok, fam_best=fam_best, blends=blends[:20])
@@ -202,7 +225,7 @@ for i, r in enumerate(lots_ok[:20], 1):
 L += ['', '## 各家族最佳', '']
 for f, r in fam_best.items(): L.append(f"- {FAMN[f]}：{r['name']}｜P1 {pc(r['P1'])}、P2 {pc(r['P2'])}、H {pc(r['H'])}｜最終 {r['final']*100:+.1f}%")
 if crash_top:
-    L += ['', '## 大跌後買進（只在大跌時進場，大部分時間空手；用年化本身排，不和等權比）', '', '| 策略 | P1 | P2 | H | 平均曝險 |', '|---|---|---|---|---|']
+    L += ['', '## 低曝險策略（大部分時間空手：大跌後買進、大盤事件、季節性、日曆；用年化本身排，不和等權比）', '', '| 策略 | P1 | P2 | H | 平均曝險 |', '|---|---|---|---|---|']
     for r in crash_top[:10]: L.append(f"| {r['name']} | {pc(r['P1'])} | {pc(r['P2'])} | {pc(r['H'])} | {r['expo']*100:.0f}% |")
 L += ['', '## 兩兩組合（各半資金）前 10，依風險調整分數', '']
 for b in blends[:10]: L.append(f"- {b['a']} ＋ {b['b']}｜P1 {pc(b['P1'])}、P2 {pc(b['P2'])}、H {pc(b['H'])}｜相關 {b['corr']}")
