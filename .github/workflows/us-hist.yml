@@ -1,0 +1,30 @@
+name: 美股長期歷史（一次性，FRED）
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: tw-data
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/fetch_us_hist.py
+      - name: 存檔
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data/macro/hist
+          if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
+          git commit -m "us hist $(date +%F)"
+          for i in 1 2 3; do
+            if git pull --rebase -X theirs && git push; then exit 0; fi
+            git rebase --abort 2>/dev/null; sleep $((i*10))
+          done
+          exit 1
