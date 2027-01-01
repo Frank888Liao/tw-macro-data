@@ -40,22 +40,33 @@ def save_month(y, m, rows):
         f.write(buf.getvalue().encode("utf-8"))      # mtime=0：同樣資料壓出來的檔案位元組相同，避免無意義的 git 變更
 
 
+TPEX_OK = True     # 上櫃連續失敗就暫停上櫃（避免每天重試浪費一分鐘）
+TPEX_FAIL = 0
+
+
 def day_rows(d):
     """回傳這一天的列；休市回傳 None"""
+    global TPEX_OK, TPEX_FAIL
     out = []
     tw = T.twse_quotes(d)
     if tw is None: return None
     for c, v in tw["L"].items():           # [名稱, 收盤, 漲跌, 成交股數, 成交金額, 最高, 最低, 開盤]
         out.append(dict(date=d.isoformat(), mkt="TWSE", code=c, name=v[0], open=v[7], high=v[5], low=v[6], close=v[1], volume=v[3], value=v[4]))
-    try:
-        for c, v in T.tpex_quotes(d).items():
-            out.append(dict(date=d.isoformat(), mkt="TPEX", code=c, name=v[0], open=v[7], high=v[5], low=v[6], close=v[1], volume=v[3], value=v[4]))
-    except Exception as e:                                                    # noqa  上櫃失敗不影響上市
-        print(f"  ! {d} 上櫃失敗：{e}")
+    if TPEX_OK:
+        try:
+            o = T.tpex_quotes(d)
+            if not o: raise ValueError("沒有資料")
+            for c, v in o.items():
+                out.append(dict(date=d.isoformat(), mkt="TPEX", code=c, name=v[0], open=v[7], high=v[5], low=v[6], close=v[1], volume=v[3], value=v[4]))
+            TPEX_FAIL = 0
+        except Exception as e:                                                # noqa  上櫃失敗不影響上市
+            TPEX_FAIL += 1; print(f"  ! {d} 上櫃失敗：{type(e).__name__}: {str(e)[:120]}")
+            if TPEX_FAIL >= 5: TPEX_OK = False; print("  上櫃連續 5 天失敗，這次執行先只抓上市")
     return out
 
 
 def fill(days):
+    T.http.__defaults__ = (2, 45)          # 回補時最多重試 2 次，避免一天卡 1 分鐘
     by_month = {}
     for d in days: by_month.setdefault((d.year, d.month), []).append(d)
     n_new = n_closed = 0
@@ -69,6 +80,7 @@ def fill(days):
                 print(f"  ! {d} 失敗：{e}"); continue
             if r is None: n_closed += 1; continue
             rows[d.isoformat()] = r; changed = True; n_new += 1
+            if n_new % 20 == 0: print(f"  … {d}（{len(r)} 列）", flush=True)
         if changed:
             save_month(y, m, rows)
             print(f"{y}-{m:02d}：{len(rows)} 個交易日、{sum(len(v) for v in rows.values())} 列", flush=True)
