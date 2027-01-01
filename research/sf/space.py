@@ -215,37 +215,80 @@ def nolock(W):
             while k < T and W[k, j] > 0: W[k, j] = 0; k += 1
     return W
 
-def nosell(W):
-    """賣不掉的單（2027-01-01 新增）：該賣的那天（隔天）整天鎖跌停（最高＝最低、≤ 前收 91.5%）或停牌沒開盤 → 繼續抱著，
-    隔天再試，直到賣得掉。進場那天停牌也買不到，整筆放棄。"""
-    O, H, L, Cr = _S['O'], _S['H'], _S['L'], _S['C']; Cf = _S['Cf']; T, N = W.shape
+NOSELL_LOG = {}
+
+def nosell(W, prio=None, limit=None):
+    """賣不掉與總額度控制（2027-01-01 第三輪修正，GPT P0-01）。逐日處理，規則：
+    1. 要出場或減碼的部位，若隔天整天鎖跌停（最高＝最低、≤ 前收 91.5%）或停牌 → 賣不掉，維持前一天的權重（優先佔用額度）。
+    2. 額度上限＝策略設定的配置上限 limit（例如最多 2 檔、每檔 50% → 100%；設定只用 40% → 40%）；
+       沒給就用這個策略整段期間實際出現過的最大總權重。不再一律放寬到 100%。
+    3. 新倉與加碼（權重比前一天高）一起受上限限制；超過時依排名從低到高削減：
+       新倉整筆放棄（和 nolock 一樣保守），加碼只削到前一天的水準。排名用 prio（數字大＝優先；
+       沒有就全部同分），同分用股票代號排序 → 股票清單怎麼排列都不影響結果。
+    4. 鎖住的部位本身就超過上限＝「被動超限」：當天禁止任何新倉與加碼，並記錄。
+    5. 進場那天停牌（沒開盤）：買不到，整筆放棄。
+    紀錄放在 NOSELL_LOG：stuck（賣不掉多抱的天數）、cancel_new（放棄的新倉）、cut_add（削減的加碼）、passive（被動超限天數）。"""
+    O, H, L = _S['O'], _S['H'], _S['L']; Cf = _S['Cf']; T, N = W.shape
+    codes = _S.get('codes') or [str(j) for j in range(N)]
+    W0 = W.copy(); cap = np.full(T, float(limit) if limit is not None else float(W0.sum(1).max()))
+    log = {'stuck': 0, 'cancel_new': 0, 'cut_add': 0, 'passive': 0, 'events': []}
     prev = np.vstack([np.zeros((1, N)), W[:-1]])
     for i, j in np.argwhere((W > 0) & (prev == 0)):     # 進場日停牌
         if i + 1 < T and np.isnan(O[i + 1, j]):
             k = i
             while k < T and W[k, j] > 0: W[k, j] = 0; k += 1
-    # 2027-01-01 第二輪修正（GPT P0-01）：依時間逐日處理。賣不掉的部位繼續佔用資金與名額；
-    # 當天新進場的部位若讓總曝險超過原本上限（原本當天權重合計，至少 1），就整筆放棄（和 nolock 同樣保守），
-    # 不假設還沒成交的賣單已經把錢放出來。
-    cap = np.maximum(W.sum(1), 1.0)
     for i in range(1, T - 1):
-        stuck = []
-        for j in np.where((W[i - 1] > 0) & (W[i] == 0))[0]:   # 第 i 天收盤決定出場 → 第 i+1 天開盤賣
-            t = i + 1
-            if np.isnan(O[t, j]) or (H[t, j] == L[t, j] and H[t, j] <= Cf[i, j] * 0.915):
-                W[i, j] = W[i - 1, j]; stuck.append(j)       # 賣不掉，多抱一天
-        if stuck and W[i].sum() > cap[i] + 1e-9:
-            new = [j for j in np.where((W[i] > 0) & (W[i - 1] == 0))[0]][::-1]
-            for j in new:                                    # 從後面的新倉開始取消，直到不超過上限
-                if W[i].sum() <= cap[i] + 1e-9: break
+        t = i + 1
+        locked = np.isnan(O[t]) | ((H[t] == L[t]) & (H[t] <= Cf[i] * 0.915))
+        dec = np.where((W[i] < W[i - 1] - 1e-12) & locked)[0]
+        for j in dec:                                     # 賣不掉：維持前一天權重
+            W[i, j] = W[i - 1, j]; log['stuck'] += 1
+        inc = [j for j in np.where(W[i] > W[i - 1] + 1e-12)[0]]
+        if not inc: continue
+        base = np.minimum(W[i], W[i - 1]).sum()            # 不加碼時的權重（含賣不掉的）
+        if base > cap[i] + 1e-9:
+            log['passive'] += 1; log['events'].append((i, '被動超限', round(float(base), 4)))
+        room = cap[i] - base
+        key = lambda j: (-(prio[i, j] if prio is not None and np.isfinite(prio[i, j]) else 0.0), codes[j])
+        for j in sorted(inc, key=key):                    # 排名高的先拿額度
+            want = W[i, j] - W[i - 1, j]
+            if want <= room + 1e-12:
+                room -= want; continue
+            if W[i - 1, j] == 0:                          # 新倉：整筆放棄
                 k = i
                 while k < T and W[k, j] > 0: W[k, j] = 0; k += 1
+                log['cancel_new'] += 1; log['events'].append((i, '放棄新倉', codes[j]))
+            else:                                         # 加碼：削到前一天水準（若還有零頭額度就給零頭）
+                W[i, j] = W[i - 1, j] + max(room, 0.0); room = 0.0
+                log['cut_add'] += 1; log['events'].append((i, '削減加碼', codes[j]))
+    NOSELL_LOG.clear(); NOSELL_LOG.update(log)
     return W
+
+def limit_of(c):
+    """策略設定的配置上限：等權 n 檔的家族每檔 1/n → 合計最多 1；設定裡有 cap_total 就用它"""
+    if 'cap_total' in c: return float(c['cap_total'])
+    return 1.0 if c.get('n') else None
+
+def prio_of(c):
+    """各策略家族的排名（數字大＝優先），給 nosell／run_lots 決定誰先拿額度"""
+    try:
+        if c['fam'] == 'event':
+            import ideas as ID
+            return np.nan_to_num(ID.rank_score(c['rk']), nan=-1e9)
+        if c['fam'] == 'rev':
+            y1, y3, _ = revenue(); return np.nan_to_num(y1 if c['met'] == 'yoy1' else y3, nan=-1e9)
+        if c['fam'] == 'rot':
+            return np.nan_to_num(score(c['kind'], c['lb']), nan=-1e9)
+        if c['fam'] == 'trend':
+            return np.nan_to_num(score(c['rk'], c['rlb']), nan=-1e9)
+    except Exception:  # noqa  拿不到排名就全部同分（用代號排序）
+        return None
+    return None
 
 def build(c):
     W = FAM[c['fam']](c)
     if c.get('fill', 'skip') == 'skip': W = nolock(W)
-    if c.get('nosell', 1): W = nosell(W)
+    if c.get('nosell', 1): W = nosell(W, prio_of(c), limit_of(c))
     return reweight(W, c.get('wt', 'eq'))
 
 def grid():

@@ -96,26 +96,38 @@ def both(S, W, lev=1.0):
 def fmt(a):
     return f"{a['cagr']*100:6.1f}%／{a['mdd']*100:4.0f}%"
 
-def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None, fee_side=0.0015):
+def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None, fee_side=0.0015, max_expo=1.0, prio=None):
     """整數口版：W 的正權重＝想持有的標的（等權 1/n）；一口名目 ≤ stretch×(權益×w) 才買，口數四捨五入、至少 1 口；
-    合約：有小型個股期的用 100 股，否則 2000 股（用當時價格，所以早年偏樂觀）"""
+    合約：有小型個股期的用 100 股，否則 2000 股（用當時價格，所以早年偏樂觀）
+    2027-01-01 第三輪（GPT P0-02）：取整後再做一次合併檢查——全部持倉名目 ≤ max_expo × 權益（預設 1.0＝不自動加槓桿）。
+    已持有的部位先佔額度；新倉依排名（prio 大＝優先，同分用代號）處理，放不下就減口數，一口都放不下就放棄。
+    回傳多了 reject（放棄的新倉次數）、cut（減少口數次數）、max_expo_seen（實際出現過的最大曝險）。"""
     import json
     mini = mini if mini is not None else set(json.load(open(os.path.join(HERE, 'sf_spec.json')))['mini'])
     dates = S['dates']; Of = ffill(S['O']); Cf = S['Cf']; codes = S['codes']
     i0 = dates.index(next(d for d in dates if d >= d0)); i1 = max(i for i, d in enumerate(dates) if d <= d1) if d1 else len(dates) - 1
     lotsz = np.array([100 if c in mini else 2000 for c in codes])
-    cash = cap; pos = np.zeros(len(codes)); eqs = []; held_days = 0; want_days = 0
+    cash = cap; pos = np.zeros(len(codes)); eqs = []; held_days = 0; want_days = 0; rej = cut = 0; mx = 0.0
     for i in range(i0, i1):
         px = Of[i + 1]   # 第 i+1 天開盤成交
         eq = cash + np.nansum(pos * px)
         if eq <= 0:      # 資產歸零：全部平倉、停止交易
             cash, pos = 0.0, np.zeros(len(codes)); eqs.append(0.0); continue
         tgt = np.nan_to_num(W[i]); new = np.zeros_like(pos)
-        for j in np.where(tgt > 0)[0]:
-            if np.isnan(px[j]): continue
+        cand = np.where(tgt > 0)[0]
+        for j in cand:                                         # 已持有就不調整（減少週轉），先佔額度
+            if pos[j] > 0: new[j] = pos[j]
+        room = max_expo * eq - np.nansum(new * px)
+        key = lambda j: (-(prio[i, j] if prio is not None and np.isfinite(prio[i, j]) else 0.0), codes[j])
+        for j in sorted((j for j in cand if pos[j] == 0 and not np.isnan(px[j])), key=key):
             nom = px[j] * lotsz[j]; budget = eq * tgt[j]
-            if pos[j] > 0: new[j] = pos[j]; continue          # 已持有就不調整（減少週轉）
-            if nom <= stretch * budget: new[j] = max(1, round(budget / nom)) * lotsz[j]
+            if nom > stretch * budget: continue                # 一口超過分配額 1.5 倍：買不起
+            q = max(1, round(budget / nom))
+            fit = int(max(room, 0) // nom)
+            if fit < 1: rej += 1; continue                     # 合併曝險放不下一口：放棄
+            if q > fit: q = fit; cut += 1
+            new[j] = q * lotsz[j]; room -= q * nom
+        mx = max(mx, np.nansum(new * px) / eq)
         want_days += (tgt > 0).sum(); held_days += ((new > 0) & (tgt > 0)).sum()
         tr = np.nansum(np.abs(new - pos) * px); cash -= np.nansum((new - pos) * px) + tr * fee_side; pos = new
         eqs.append(cash + np.nansum(pos * np.nan_to_num(Of[i + 1])))
@@ -123,4 +135,4 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
     ds = [dates[i0]] + dates[i0 + 1:i1 + 1]
     cagr = (eq[-1] / cap) ** (1 / yrs) - 1 if eq[-1] > 0 else -1
     mdd = (eq / np.maximum.accumulate(eq) - 1).min()
-    return dict(cagr=cagr, mdd=mdd, eq=eq, ds=ds, fill=held_days / max(want_days, 1))
+    return dict(cagr=cagr, mdd=mdd, eq=eq, ds=ds, fill=held_days / max(want_days, 1), reject=rej, cut=cut, max_expo_seen=round(float(mx), 4))

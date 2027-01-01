@@ -128,7 +128,7 @@ def test_stuck_position_uses_free_slot_ok():
     S = mk2([100, 100, 90, 85, 85], [50] * 5)
     SP.init(S)
     W = np.zeros((5, 2)); W[0, 0] = 0.5; W[1:, 1] = 0.5
-    W2 = SP.nosell(W.copy())
+    W2 = SP.nosell(W.copy(), limit=1.0)                # 策略設定上限 100%（最多 2 檔、每檔 50%）
     assert W2[1, 0] == 0.5 and W2[1:, 1].sum() == 2.0   # B 照買（4 天 × 0.5）
     assert W2.sum(1).max() <= 1 + 1e-9
 
@@ -177,3 +177,84 @@ def test_equity_stops_at_zero():
     W = np.ones((5, 1))
     r = E.run(S, W, 10.0, S['dates'][0], None)
     assert min(r['eq']) >= 0 and r['eq'][-1] == 0
+
+
+# ---------------- 2027-01-01 第三輪（GPT P0-01／P0-02 回歸測試）----------------
+def test_gpt3_reduce_and_add_blocked():
+    """GPT 第三輪：A50%、B50% → 要改成 A0%、B100%，A 鎖跌停賣不掉 → 不能 150%；B 的加碼被削回 50%"""
+    S = mk2([100, 100, 90, 85, 85], [50] * 5)
+    SP.init(S)
+    W = np.zeros((5, 2)); W[0] = [.5, .5]; W[1:] = [0, 1]
+    W2 = SP.nosell(W.copy(), limit=1.0)
+    assert W2.sum(1).max() <= 1 + 1e-9, W2
+    assert list(W2[1]) == [.5, .5]                    # A 賣不掉維持 50%，B 加碼削掉
+    assert list(W2[2]) == [0, 1]                      # A 隔天賣掉，B 才加到 100%
+    assert SP.NOSELL_LOG['cut_add'] == 1
+
+
+def test_gpt3_keep_strategy_limit_40pct():
+    """GPT 第三輪：策略上限只有 40%，不可被放寬成 100%"""
+    S = mk2([100, 100, 90, 85, 85], [50] * 5)
+    SP.init(S)
+    W = np.zeros((5, 2)); W[0] = [.4, 0]; W[1:] = [0, .4]
+    W2 = SP.nosell(W.copy())                          # 沒給上限 → 用實際出現過的最大 40%
+    assert W2.sum(1).max() <= .4 + 1e-9
+    W3 = SP.nosell(W.copy(), limit=0.4)
+    assert (W3 == W2).all()
+
+
+def test_gpt3_passive_overlimit_blocks_all_adds():
+    """鎖住的部位本身就超過上限（被動超限）：當天禁止任何新倉與加碼，並記錄"""
+    o = [100, 100, 90, 85, 85]
+    S = mk(o, closes=o, highs=o, lows=o)
+    S2 = mk2(o, [50] * 5)
+    SP.init(S2)
+    W = np.zeros((5, 2)); W[0] = [1.0, 0]; W[1:] = [0, .3]
+    W2 = SP.nosell(W.copy(), limit=0.8)              # 上限 80%，A 100% 賣不掉 → 被動超限
+    assert W2[1, 1] == 0 and SP.NOSELL_LOG['passive'] >= 1
+
+
+def test_gpt3_priority_by_rank_not_column_order():
+    """額度不夠時，依排名決定誰拿到；把股票清單順序打亂，結果不變"""
+    S = mk2([100, 100, 90, 85, 85], [50] * 5)
+    # 加第三檔 C，變成 3 欄
+    S['O'] = np.column_stack([S['O'], [30.0] * 5]); S['C'] = S['O'].copy(); S['H'] = S['O'].copy(); S['L'] = S['O'].copy()
+    S['H'][:, 0] = S['L'][:, 0] = S['O'][:, 0]
+    S['Cf'] = S['O'].copy(); S['codes'] = ['A', 'B', 'C']; S['E'] = np.ones((5, 3), bool)
+    SP.init(S)
+    W = np.zeros((5, 3)); W[0, 0] = .5; W[1:, 1] = .5; W[1:, 2] = .5          # 要賣 A（鎖跌停）、買 B 和 C，上限 100%
+    prio = np.zeros((5, 3)); prio[:, 1] = 1; prio[:, 2] = 2                  # C 排名較高
+    W2 = SP.nosell(W.copy(), prio=prio, limit=1.0)
+    assert W2[1, 2] == .5 and W2[:, 1].sum() == 0                          # C 拿到額度，B 放棄
+    # 打亂欄位順序：C、A、B
+    perm = [2, 0, 1]
+    S3 = dict(S); S3.update(O=S['O'][:, perm], C=S['C'][:, perm], H=S['H'][:, perm], L=S['L'][:, perm], Cf=S['Cf'][:, perm], codes=[S['codes'][k] for k in perm])
+    SP.init(S3)
+    W3 = SP.nosell(W[:, perm].copy(), prio=prio[:, perm], limit=1.0)
+    assert (W3 == W2[:, perm]).all()
+    # 同分時用代號決定，也不受順序影響
+    SP.init(S); Wa = SP.nosell(W.copy(), limit=1.0)
+    SP.init(S3); Wb = SP.nosell(W[:, perm].copy(), limit=1.0)
+    assert (Wb == Wa[:, perm]).all() and Wa[1, 1] == .5                     # 同分 → 代號 B 先拿
+
+
+def test_gpt3_lots_combined_exposure():
+    """GPT 第三輪：20 萬、兩檔各 50%、75 元 × 2000 股＝一口 15 萬（≤ 1.5 × 10 萬）→
+    舊版兩檔都買（名目 30 萬＝150%）；新版取整後合併檢查，只買得下一檔"""
+    S = mk2([75.0] * 5, [75.0] * 5)
+    W = np.zeros((5, 2)); W[:, :] = .5
+    r = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini=set())
+    assert r['max_expo_seen'] <= 1.0 + 1e-9 and r['reject'] >= 1
+    r15 = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini=set(), max_expo=1.5)
+    assert 1.5 <= r15['max_expo_seen'] < 1.51               # 明確允許 1.5 倍時才會兩檔都買（之後扣費、價格變動造成的被動偏移不算新交易）
+
+
+def test_gpt3_lots_order_independent():
+    """額度只夠一檔：依排名決定；欄位順序打亂結果不變；同分用代號"""
+    S = mk2([75.0] * 5, [75.0] * 5)
+    W = np.zeros((5, 2)); W[:, :] = .5
+    prio = np.zeros((5, 2)); prio[:, 1] = 1                 # B 排名高
+    a = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini=set(), prio=prio)
+    S2 = dict(S); S2.update(O=S['O'][:, ::-1], C=S['C'][:, ::-1], Cf=S['Cf'][:, ::-1], codes=S['codes'][::-1])
+    b = E.run_lots(S2, W[:, ::-1], cap=200_000, d0=S['dates'][0], mini=set(), prio=prio[:, ::-1])
+    assert list(a['eq']) == list(b['eq'])
