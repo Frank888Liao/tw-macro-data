@@ -79,19 +79,27 @@ def exdiv(a, b):
     while d <= b:
         e = min((d.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1), b)
         s = max(d, a)
-        url = f"https://www.twse.com.tw/exchangeReport/TWT49U?response=json&strDate={s:%Y%m%d}&endDate={e:%Y%m%d}"
-        try:
-            j = json.loads(dec(http(url)))
-            for r in j.get("data", []) or []:
-                date = roc(r[0]); code = str(r[1]).strip()
-                if not date: continue
-                rec = dict(zip(EX_H, [date, code, str(r[2]).strip(), num(r[3]), num(r[4]), num(r[5]), str(r[6]).strip(),
-                                      num(r[7]), num(r[8]), num(r[9]), num(r[10])]))
-                if (date, code) not in old: n_new += 1
-                old[(date, code)] = rec
-            print(f"  除權息 {s:%Y-%m}：{len(j.get('data') or [])} 筆")
-        except Exception as ex:                                               # noqa
-            print(f"  ! 除權息 {s:%Y-%m} 失敗：{ex}")
+        urls = [f"https://www.twse.com.tw/rwd/zh/exRight/TWT49U?startDate={s:%Y%m%d}&endDate={e:%Y%m%d}&response=json",
+                f"https://www.twse.com.tw/exchangeReport/TWT49U?response=json&strDate={s:%Y%m%d}&endDate={e:%Y%m%d}"]
+        got = None
+        for url in urls:
+            try:
+                j = json.loads(dec(http(url)))
+            except Exception as ex:                                           # noqa
+                print(f"  ! {url[:60]}… 失敗：{ex}"); continue
+            data = j.get("data") or next((t.get("data") for t in (j.get("tables") or []) if t.get("data")), None)
+            if data:
+                got = data; break
+            print(f"  （{s:%Y-%m} {url.split('/')[3]} 沒有資料：stat={j.get('stat')!r} keys={list(j)[:8]}）")
+            time.sleep(GAP)
+        for r in got or []:
+            date = roc(r[0]); code = str(r[1]).strip()
+            if not date: continue
+            rec = dict(zip(EX_H, [date, code, str(r[2]).strip(), num(r[3]), num(r[4]), num(r[5]), str(r[6]).strip(),
+                                  num(r[7]), num(r[8]), num(r[9]), num(r[10])]))
+            if (date, code) not in old: n_new += 1
+            old[(date, code)] = rec
+        print(f"  除權息 {s:%Y-%m}：{len(got or [])} 筆")
         time.sleep(GAP)
         d = e + dt.timedelta(days=1)
     with open(path, "w", encoding="utf-8", newline="") as f:
