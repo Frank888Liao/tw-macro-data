@@ -96,7 +96,8 @@ def both(S, W, lev=1.0):
 def fmt(a):
     return f"{a['cagr']*100:6.1f}%／{a['mdd']*100:4.0f}%"
 
-def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None, fee_side=0.0015, max_expo=1.0, prio=None, start_pos=None, start_cash=None, cap_pct=None):
+def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None, fee_side=0.0015, max_expo=1.0, prio=None, start_pos=None, start_cash=None, cap_pct=None,
+             margin_rate=0.135, max_margin_use=None, stress_drop=None, max_stress_loss=None):
     """整數口版：W 的正權重＝想持有的標的（等權 1/n）；一口名目 ≤ stretch×(權益×w) 才買，口數四捨五入、至少 1 口；
     合約：有小型個股期的用 100 股，否則 2000 股（用當時價格，所以早年偏樂觀）
     2027-01-01 第三輪（GPT P0-02）：取整後再做一次合併檢查——全部持倉名目 ≤ max_expo × 權益（預設 1.0＝不自動加槓桿）。
@@ -107,6 +108,9 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
     · 開盤就鎖跌停（高＝低 ≤ 前收 91.5%）不得賣；開盤就鎖漲停（高＝低 ≥ 前收 108.5%）不得買。
     · 容量不足一口就是 0 口（取消「至少賣 1 口」）：容量 0.9 口 → 0、1.5 口 → 1、3.8 口 → 3。
     · 曝險檢查用「扣掉這次交易成本後的權益」：全部持倉名目 ≤ max_expo ×（權益 − 賣出成本 − 買進成本）。
+    · 三道檢查（GPT 第四輪問題 2）：名目 ≤ max_expo × 權益；保證金（名目 × margin_rate）≤ max_margin_use × 權益；
+      壓力損失（名目 × stress_drop，例如全部持股同時跌 20%）≤ max_stress_loss × 權益。三者都是名目的固定倍數，
+      所以合併成「有效上限＝三者最小值」；沒設定的不檢查。回傳 limit_by＝實際卡住的是哪一道。
     多回傳 blocked_halt（停牌擋下的賣出次數）、blocked_limit（鎖跌停擋下的賣出次數）、cap_zero（容量 0 口賣不掉的次數）。"""
     import json
     mini = mini if mini is not None else set(json.load(open(os.path.join(HERE, 'sf_spec.json')))['mini'])
@@ -115,7 +119,11 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
     i0 = dates.index(next(d for d in dates if d >= d0)); i1 = max(i for i, d in enumerate(dates) if d <= d1) if d1 else len(dates) - 1
     lotsz = np.array([100 if c in mini else 2000 for c in codes])
     cash = cap; pos = np.zeros(len(codes)); eqs = []; held_days = 0; want_days = 0; rej = cut = 0; mx = 0.0
-    b_halt = b_lim = cap_zero = 0
+    b_halt = b_lim = cap_zero = 0; eqc = []
+    lims = {'名目曝險': max_expo}
+    if max_margin_use is not None: lims['保證金使用'] = max_margin_use / margin_rate
+    if max_stress_loss is not None and stress_drop: lims['壓力損失'] = max_stress_loss / stress_drop
+    limit_by = min(lims, key=lims.get); max_expo = lims[limit_by]
     if cap_pct:                        # 成交容量（2027-01-01）：每檔每天最多成交「前 20 天現股成交量中位數 × cap_pct」股
         if 'Vmed20' not in S:          # 只用到第 i 天收盤為止的資料（第 i+1 天開盤成交），不偷看未來
             from numpy.lib.stride_tricks import sliding_window_view
@@ -177,10 +185,12 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
         eq_after = cash + np.nansum(pos * px)
         if eq_after > 0: mx = max(mx, np.nansum(pos * px) / eq_after)
         eqs.append(eq_after)
+        eqc.append(cash + np.nansum(pos * np.nan_to_num(Cf[i + 1])))   # 當天收盤估值（每日回撤用）
     eq = np.array([cap] + eqs); yrs = (i1 - i0) / 245   # eq[k]＝第 i0+k 天開盤成交後（k≥1）
     ds = [dates[i0]] + dates[i0 + 1:i1 + 1]
     cagr = (eq[-1] / cap) ** (1 / yrs) - 1 if eq[-1] > 0 else -1
     mdd = (eq / np.maximum.accumulate(eq) - 1).min()
     return dict(cagr=cagr, mdd=mdd, eq=eq, ds=ds, fill=held_days / max(want_days, 1), reject=rej, cut=cut, max_expo_seen=round(float(mx), 4),
                 pos=pos, cash=cash, lotsz=lotsz, cap_limited=(cap_fill if cap_pct else 0), cap_slow_exit=(cap_drop if cap_pct else 0),
-                blocked_halt=b_halt, blocked_limit=b_lim, cap_zero=cap_zero)
+                blocked_halt=b_halt, blocked_limit=b_lim, cap_zero=cap_zero, limit_by=limit_by, eff_expo=round(float(max_expo), 4),
+                eq_close=np.array(eqc), nominal=float(np.nansum(pos * np.nan_to_num(Cf[i1]))))

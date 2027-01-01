@@ -110,14 +110,18 @@ def test_rounding_half_up():
 
 
 def test_data_quality_rejects_bad_input():
-    import pytest
+    """第四輪：不依賴 pytest（GPT 環境沒有 pytest 時這項會被略過）"""
     good = [bar("2026-01-05", 100, 100), bar("2026-01-06", 100, 101)]
     A.run(good, kind="PROXY_TX")
     for bad, why in (([good[0], dict(good[1], date="2026-01-05")], "重複"), ([good[1], good[0]], "順序"),
                      ([good[0], dict(good[1], pc=None)], "缺漏"), ([good[0], dict(good[1], o=float("nan"))], "缺漏"),
                      ([dict(good[0], h=90)], "矛盾")):
-        with pytest.raises(ValueError, match=why):
+        try:
             A.run(bad, kind="PROXY_TX")
+        except ValueError as e:
+            assert why in str(e), (why, str(e))
+        else:
+            raise AssertionError(f"應拒絕：{why}")
 
 
 def _boom_bars():

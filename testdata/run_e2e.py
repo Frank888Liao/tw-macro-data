@@ -5,7 +5,7 @@
   tw/prices、revenue   16 檔個股期標的日 K 與月營收（2024-01 起）
   raw_daily/           期交所大台 TX 日資料 2025-01～2026-12（只留 TX）
 流程：
-  1. 單元測試：research/sf/tests（12 個）、core/tests（5 個，含和每日紙上交易的等價測試）
+  1. 單元測試：research/sf/tests（29 個）、core/tests（16 個，含和每日紙上交易的等價測試）、research/tests（4 個，資金移轉）
   2. v1：共用核心 core/v1acct.py 跑 2025-03～2026-12（代理行情 TX×10），印出每月底權益與全部成交
   3. 個股期：2根漲停＋營收（2 檔）在 16 檔小股票池、20 萬整數口
   4. 把結果寫成 testdata/e2e_result.json（審查者重跑後應得到完全相同的檔案）
@@ -40,7 +40,7 @@ def run_plain(d):
     return ok, bad, skip
 
 
-for d in ("research/sf/tests", "core/tests"):
+for d in ("research/sf/tests", "core/tests", "research/tests"):
     if HAVE_PYTEST:
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", d], cwd=ROOT, capture_output=True, text=True)
         lines = (r.stdout + r.stderr).strip().splitlines()

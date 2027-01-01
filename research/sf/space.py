@@ -230,7 +230,11 @@ def nosell(W, prio=None, limit=None):
     紀錄放在 NOSELL_LOG：stuck（賣不掉多抱的天數）、cancel_new（放棄的新倉）、cut_add（削減的加碼）、passive（被動超限天數）。"""
     O, H, L = _S['O'], _S['H'], _S['L']; Cf = _S['Cf']; T, N = W.shape
     codes = _S.get('codes') or [str(j) for j in range(N)]
-    W0 = W.copy(); cap = np.full(T, float(limit) if limit is not None else float(W0.sum(1).max()))
+    W0 = W.copy()
+    if limit is not None:
+        cap = np.full(T, float(limit)); src = f'策略設定 {float(limit):g}'
+    else:   # 第四輪（GPT P1-07）：不得用整段歷史的最大權重 → 改用「截至當天出現過的最大總權重」，並標示未設定
+        cap = np.maximum.accumulate(W0.sum(1)); src = '未設定：用截至當天出現過的最大總權重（不看未來）'
     log = {'stuck': 0, 'cancel_new': 0, 'cut_add': 0, 'passive': 0, 'events': []}
     prev = np.vstack([np.zeros((1, N)), W[:-1]])
     for i, j in np.argwhere((W > 0) & (prev == 0)):     # 進場日停牌
@@ -261,7 +265,7 @@ def nosell(W, prio=None, limit=None):
             else:                                         # 加碼：削到前一天水準（若還有零頭額度就給零頭）
                 W[i, j] = W[i - 1, j] + max(room, 0.0); room = 0.0
                 log['cut_add'] += 1; log['events'].append((i, '削減加碼', codes[j]))
-    NOSELL_LOG.clear(); NOSELL_LOG.update(log)
+    NOSELL_LOG.clear(); NOSELL_LOG.update(log); NOSELL_LOG['limit_source'] = src
     return W
 
 def limit_of(c):

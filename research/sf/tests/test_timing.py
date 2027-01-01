@@ -369,3 +369,25 @@ def test_gpt4_exposure_after_cost():
     assert r['pos'][0] == 0 and r['reject'] >= 1 and r['cash'] == 200_000
     r2 = E.run_lots(S, W, cap=200_400, d0=S['dates'][0], mini=set())   # 多 400 元：200,400 − 300 = 200,100 ≥ 20 萬 → 可以
     assert r2['pos'][0] == 2000 and r2['max_expo_seen'] <= 1.0
+
+
+def test_gpt4_three_checks_margin_and_stress():
+    """GPT 第四輪問題 2：名目、保證金使用、壓力損失三道檢查都要過；有效上限＝最嚴的一道"""
+    S = mk2([50.0] * 5, [50.0] * 5); W = np.zeros((5, 2)); W[:, :] = .5
+    kw = dict(cap=200_000, d0=S['dates'][0], mini={'X', 'Y'}, stretch=10)
+    r = E.run_lots(S, W, max_expo=3.0, max_margin_use=0.27, margin_rate=0.135, **kw)    # 保證金 27% ÷ 13.5% → 2 倍
+    assert r['limit_by'] == '保證金使用' and r['eff_expo'] == 2.0 and r['max_expo_seen'] <= 2.0
+    r = E.run_lots(S, W, max_expo=3.0, stress_drop=0.2, max_stress_loss=0.1, **kw)      # 跌 20% 最多虧 10% → 0.5 倍
+    assert r['limit_by'] == '壓力損失' and r['max_expo_seen'] <= 0.5
+    r = E.run_lots(S, W, **kw)
+    assert r['limit_by'] == '名目曝險' and r['max_expo_seen'] <= 1.0
+
+
+def test_gpt4_nosell_limit_no_lookahead():
+    """GPT 第四輪 P1-07：沒設定上限時，早期不能用後面才出現的較大總權重"""
+    S = mk2([100.0] * 6, [100.0] * 6); SP.init(S)
+    W = np.zeros((6, 2)); W[1:3, 0] = .5; W[3:, :] = .5     # 前幾天總權重 0.5，第 3 天起才 1.0
+    SP.nosell(W.copy(), None, None)
+    assert SP.NOSELL_LOG['limit_source'].startswith('未設定')
+    SP.nosell(W.copy(), None, 1.0)
+    assert SP.NOSELL_LOG['limit_source'] == '策略設定 1'
