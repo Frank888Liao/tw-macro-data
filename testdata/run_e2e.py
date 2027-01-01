@@ -15,10 +15,41 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); TD = os.path
 os.environ.update(V1_RAW=os.path.join(TD, "raw_daily"), V1_TAIEX=os.path.join(TD, "tw", "taiex.csv"), SF_DATA=os.path.join(TD, "tw"))
 
 print("== 1. 單元測試")
+try:
+    import pytest  # noqa
+    HAVE_PYTEST = True
+except ImportError:
+    HAVE_PYTEST = False
+    print("  ⚠️ 沒有安裝 pytest（pip install pytest）：改用內建方式逐一執行 test_ 開頭的函式（需要 pytest.raises 的測試會標示略過）")
+
+
+def run_plain(d):
+    """沒有 pytest 時：載入測試檔，逐一呼叫 test_ 函式；回傳 (通過, 失敗, 略過)"""
+    import importlib.util, glob, traceback
+    ok = bad = skip = 0
+    for f in sorted(glob.glob(os.path.join(ROOT, d, "test_*.py"))):
+        spec = importlib.util.spec_from_file_location(os.path.basename(f)[:-3], f); m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        for name in sorted(n for n in dir(m) if n.startswith("test_")):
+            try: getattr(m, name)(); ok += 1
+            except ModuleNotFoundError as e:
+                if "pytest" in str(e): skip += 1; print(f"    略過 {name}（需要 pytest）")
+                else: raise
+            except Exception:
+                bad += 1; print(f"    ❌ {name}"); traceback.print_exc()
+    return ok, bad, skip
+
+
 for d in ("research/sf/tests", "core/tests"):
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", d], cwd=ROOT, capture_output=True, text=True)
-    print(f"  {d}: {r.stdout.strip().splitlines()[-1]}")
-    if r.returncode: print(r.stdout); sys.exit(1)
+    if HAVE_PYTEST:
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", d], cwd=ROOT, capture_output=True, text=True)
+        lines = (r.stdout + r.stderr).strip().splitlines()
+        print(f"  {d}: {lines[-1] if lines else '（沒有輸出，請直接執行 pytest 查看）'}")
+        if r.returncode: print(r.stdout, r.stderr); sys.exit(1)
+    else:
+        ok, bad, skip = run_plain(d)
+        print(f"  {d}: 通過 {ok}、失敗 {bad}、略過 {skip}")
+        if bad: sys.exit(1)
 
 sys.path[:0] = [os.path.join(ROOT, p) for p in ("research/v1", "research/sf", "core", "dashboard")]
 import v1core_bt as VB, v1acct as A, strategy as St

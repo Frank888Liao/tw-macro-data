@@ -9,6 +9,13 @@
   - 獲利保留：交易帳戶達上次基準 2 倍 → 一半獲利移到預備金
   - 預備金補回：交易帳戶不夠開一口且空手時，從預備金補到 2 口保證金
   - 盤中最低價讓風險指標 < 25% → 以最低價 −2 點斷頭；收盤風險指標 < 40% → 每次減一口（保命規則③）
+模型假設（2027-01-01 GPT 第三輪 P1-01）：保證金 8.5%、收盤減碼門檻 40%、斷頭門檻 25% 都是「模型假設」，
+不是各時期的實際規則；實際保證金會調整、券商可能加收，之後要改成依日期讀取（見 README 待辦）。
+預備金模式 reserve_mode（P1-02）：
+  refill  ＝有限補回（預設，和正式每日紙上交易相同）：交易帳戶不夠開一口且空手時，從預備金補到 2 口保證金
+  locked  ＝永久鎖定：移入預備金後不再拿回交易
+  compound＝全額複投：不鎖利，所有資金持續參與複利
+每一次補回都記一筆「預備金補回」事件。回撤分成交易帳戶回撤（dd）與總資產回撤（dd_total）。
 差別只在輸入的「行情」：每天一筆 bar，由呼叫端決定是哪一種（行情類別寫進結果，畫面要顯示）：
   PROXY_TX  ＝大台 TX 近月真實價格，以每點 10 元模擬微台（代理行情）
   REAL_TMF  ＝微台 TMF 真實價格（真實商品）
@@ -21,14 +28,35 @@ KINDS = {"PROXY_TX": "代理行情（大台價格 × 每點 10 元）", "REAL_TM
          "EST_INDEX": "估算行情（加權指數＋價差）", "BROKER": "券商實際成交"}
 
 
+def check_bars(bars, hl=True):
+    """資料品質檢查：日期必須嚴格遞增（沒有重複、沒有亂序），價格都要是正數；有問題就直接報錯，不默默算下去"""
+    prev = None
+    for k, b in enumerate(bars):
+        d = b.get("date")
+        if not d: raise ValueError(f"第 {k} 筆沒有日期")
+        if prev is not None and d <= prev:
+            raise ValueError(f"日期重複或順序錯誤：{prev} 之後是 {d}")
+        for f in ("pc", "o", "h", "l", "c"):
+            v = b.get(f)
+            if v is None or not (v == v) or v <= 0:
+                raise ValueError(f"{d} 的 {f} 缺漏或不是正數（{v}）；缺少前一日收盤時不可假設價格")
+        if hl and (b["l"] > min(b["o"], b["c"]) + 1e-9 or b["h"] < max(b["o"], b["c"]) - 1e-9):
+            raise ValueError(f"{d} 的高低價和開收盤矛盾")
+        prev = d
+
+
 def run(bars, cap=200_000, kind="PROXY_TX", imr=IM_RATIO, fee=FEE, tax=TAX, slip=SLIP, lock=LOCK,
-        risk_cut=RISK_CUT, dd_alert=DD_ALERT, why_text=None, start_lots=0):
+        risk_cut=RISK_CUT, dd_alert=DD_ALERT, why_text=None, start_lots=0, reserve_mode="refill", check=True):
     """bars：依日期排序的 dict 清單，每筆：
          date、pc（持有合約前一日收盤；轉倉日用新合約）、o、h、l、c、roll（今天是否轉倉）、
          L（前一交易日收盤決定的目標槓桿）、why（原因代碼，可省略）
        回傳 dict：kind、trades、equity（[日期, 總資產, 收盤口數, 收盤價]）、now、stopped"""
     assert kind in KINDS, kind
+    assert reserve_mode in ("refill", "locked", "compound"), reserve_mode
+    if check: check_bars(bars, hl=(kind != "EST_INDEX"))   # 估算行情的高低是推估、收盤是真實期貨，可能對不上
+    if reserve_mode == "compound": lock = 0.0
     why_text = why_text or {}
+    tpeak, tdd_max = float(cap), 0.0
     E, R, base, n = float(cap), 0.0, float(cap), int(start_lots)
     peak, dd_max = float(cap), 0.0
     trades, equity, stopped = [], [], None
@@ -37,12 +65,13 @@ def run(bars, cap=200_000, kind="PROXY_TX", imr=IM_RATIO, fee=FEE, tax=TAX, slip
         if b.get("roll") and n:
             E -= n * 2 * (fee + slip * PV + pc * PV * tax)
         E += n * PV * (fo - pc)
-        if E >= 2 * base:
+        if lock and E >= 2 * base:
             mv = (E - base) * lock; E -= mv; R += mv; base = E; peak = E
             trades.append({"date": dt, "act": "獲利保留", "lots": n, "px": None, "note": f"移 {mv:,.0f} 元到預備金"})
         im = fo * PV * imr
-        if E < im and n == 0 and R > 0:
+        if E < im and n == 0 and R > 0 and reserve_mode == "refill":
             mv = min(R, 2 * im - E); E += mv; R -= mv; base = E; peak = E
+            trades.append({"date": dt, "act": "預備金補回", "lots": 0, "px": None, "note": f"從預備金移回 {mv:,.0f} 元"})
         L = b["L"]
         want = min(int(L * E / (fo * PV) + 0.5), int(max(E, 0) // im))
         want = max(want, 0)
@@ -63,13 +92,15 @@ def run(bars, cap=200_000, kind="PROXY_TX", imr=IM_RATIO, fee=FEE, tax=TAX, slip
         if cut:
             trades.append({"date": dt, "act": "賣出", "lots": cut, "hold": n, "px": round(fc), "note": "風險指標 < 40%，先減碼"})
         peak = max(peak, E); dd_max = min(dd_max, E / peak - 1) if peak > 0 else dd_max
+        tpeak = max(tpeak, E + R); tdd_max = min(tdd_max, (E + R) / tpeak - 1) if tpeak > 0 else tdd_max
         equity.append([dt, round(E + R), n, round(fc)])
         if E + R <= 0:                     # 資產歸零：停止
             stopped = dt; break
-    return {"kind": kind, "kind_text": KINDS[kind], "trades": trades, "equity": equity, "stopped": stopped,
+    return {"kind": kind, "kind_text": KINDS[kind], "reserve_mode": reserve_mode, "trades": trades, "equity": equity, "stopped": stopped,
             "now": {"equity": round(E + R), "trade_acct": round(E), "reserve": round(R), "lots": n,
                     "ret": round((E + R) / cap - 1, 4), "dd": round(E / peak - 1, 4) if peak > 0 else -1.0,
-                    "dd_max": round(dd_max, 4), "dd_alert": peak > 0 and E / peak - 1 <= dd_alert}}
+                    "dd_max": round(dd_max, 4), "dd_alert": peak > 0 and E / peak - 1 <= dd_alert,
+                    "dd_total": round((E + R) / tpeak - 1, 4) if tpeak > 0 else -1.0, "dd_total_max": round(tdd_max, 4)}}
 
 
 def est_index_bars(d, lev, why, basis, start_idx):

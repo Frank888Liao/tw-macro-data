@@ -34,9 +34,10 @@ def same(a, b):
     n = len(b["equity"])
     assert a["equity"][:n] == b["equity"], "每日權益不同"
     last = b["equity"][-1][0]
-    assert [t for t in a["trades"] if t["date"] <= last] == b["trades"], "成交明細不同"
+    bt = [t for t in b["trades"] if t["act"] != "預備金補回"]      # 核心多記的資金移轉事件（每日版沒記）
+    assert [t for t in a["trades"] if t["date"] <= last] == bt, "成交明細不同"
     if not b["stopped"]:
-        assert a["now"] == b["now"] and len(a["equity"]) == n
+        assert all(b["now"][k] == v for k, v in a["now"].items()) and len(a["equity"]) == n
 
 
 def test_constants_match_official():
@@ -80,3 +81,71 @@ def test_core_stops_at_zero():
     r = A.run(bars, cap=200_000, kind="PROXY_TX")
     assert r["stopped"] == "2026-01-02" and len(r["equity"]) == 2   # 歸零那天（如實記錄，可能是負的＝倒欠）之後不再交易
     assert r["equity"][-1][1] <= 0
+
+
+# ---------------- 2027-01-01 第三輪 P1 補充測試 ----------------
+def bar(d, pc, o, h=None, l=None, c=None, L=3.0, roll=False):
+    c = o if c is None else c
+    return {"date": d, "pc": pc, "o": o, "h": h or max(o, c), "l": l or min(o, c), "c": c, "roll": roll, "L": L, "why": "main"}
+
+
+def test_hand_calculated_case():
+    """人工可驗算：20 萬、L=3、開盤 20,000 → 想要 200000×3÷(20000×10)=3 口；
+    成本每口 17＋20000×10×0.00002（=4）＋1×10（=10）＝31 元 → 3 口 93 元；收盤 20,100 → +3×10×100＝3,000
+    第 2 天開盤 20,100（不動）、收盤 19,900 → −3×10×200＝−6,000"""
+    bars = [bar("2026-01-05", 20000, 20000, c=20100), bar("2026-01-06", 20100, 20100, c=19900)]
+    r = A.run(bars, cap=200_000, kind="PROXY_TX")
+    assert r["trades"][0]["lots"] == 3
+    assert r["equity"][0][1] == round(200_000 - 93 + 3000)
+    # 第 2 天：權益 202,907 × 3 ÷ 201,000 = 3.03 → 仍 3 口，不交易
+    assert r["equity"][1][1] == round(200_000 - 93 + 3000 - 6000) and len(r["trades"]) == 1
+
+
+def test_rounding_half_up():
+    """口數四捨五入（0.5 進位，不是銀行家捨入）：目標 0.5／1.5／2.5 口 → 1／2／3 口"""
+    for want, exp in ((0.5, 1), (1.5, 2), (2.5, 3)):
+        L = want * 20000 * 10 / 200_000
+        r = A.run([bar("2026-01-05", 20000, 20000, L=L)], cap=200_000, kind="PROXY_TX")
+        assert r["now"]["lots"] == exp, (want, r["now"]["lots"])
+
+
+def test_data_quality_rejects_bad_input():
+    import pytest
+    good = [bar("2026-01-05", 100, 100), bar("2026-01-06", 100, 101)]
+    A.run(good, kind="PROXY_TX")
+    for bad, why in (([good[0], dict(good[1], date="2026-01-05")], "重複"), ([good[1], good[0]], "順序"),
+                     ([good[0], dict(good[1], pc=None)], "缺漏"), ([good[0], dict(good[1], o=float("nan"))], "缺漏"),
+                     ([dict(good[0], h=90)], "矛盾")):
+        with pytest.raises(ValueError, match=why):
+            A.run(bad, kind="PROXY_TX")
+
+
+def _boom_bars():
+    """先大漲（觸發獲利保留）再大跌空手（交易帳戶不夠開一口）→ 看預備金怎麼處理"""
+    bs, px, d = [], 10000.0, 0
+    for k in range(60):                 # 每天 +2%，3 倍 → 會翻倍、鎖利
+        o = px; c = px * 1.02; bs.append(bar(f"2026-{1 + d // 28:02d}-{1 + d % 28:02d}", px, o, c=c, L=3)); px = c; d += 1
+    o = px * 0.55; bs.append(bar(f"2026-{1 + d // 28:02d}-{1 + d % 28:02d}", px, o, c=o, L=0)); px = o; d += 1   # 跳空 −45%
+    for k in range(5):
+        bs.append(bar(f"2026-{1 + d // 28:02d}-{1 + d % 28:02d}", px, px, L=3)); d += 1
+    return bs
+
+
+def test_reserve_modes():
+    bs = _boom_bars()
+    rf = A.run(bs, cap=200_000, kind="PROXY_TX", reserve_mode="refill")
+    lk = A.run(bs, cap=200_000, kind="PROXY_TX", reserve_mode="locked")
+    cp = A.run(bs, cap=200_000, kind="PROXY_TX", reserve_mode="compound")
+    acts = lambda r: [t["act"] for t in r["trades"]]
+    assert "獲利保留" in acts(rf) and "獲利保留" in acts(lk) and "獲利保留" not in acts(cp)
+    assert all(a != "預備金補回" for a in acts(lk))          # 永久鎖定：不拿回
+    assert lk["now"]["reserve"] >= rf["now"]["reserve"]      # 有限補回會把一部分預備金拿回交易
+    if any(a == "預備金補回" for a in acts(rf)):                 # 每次補回都有紀錄（金額寫在 note）
+        assert all("移回" in t["note"] for t in rf["trades"] if t["act"] == "預備金補回")
+    assert cp["now"]["reserve"] == 0
+
+
+def test_two_drawdowns_are_separate():
+    """交易帳戶回撤（dd）和總資產回撤（dd_total）分開算：有預備金時總資產回撤比較小"""
+    r = A.run(_boom_bars(), cap=200_000, kind="PROXY_TX", reserve_mode="locked")
+    assert r["now"]["dd_max"] < r["now"]["dd_total_max"] <= 0
