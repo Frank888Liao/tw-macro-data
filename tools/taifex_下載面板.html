@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>期交所資料下載面板（半手動）</title>
+<style>
+  body{font-family:system-ui,"Microsoft JhengHei",sans-serif;margin:24px;max-width:1100px;color:#222;background:#fafafa}
+  h1{font-size:22px;margin:0 0 6px} h2{font-size:18px;margin:28px 0 8px;border-bottom:2px solid #ddd;padding-bottom:4px}
+  .note{background:#fff8e1;border:1px solid #f0d27a;padding:10px 14px;border-radius:6px;line-height:1.7}
+  .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:4px;margin-top:6px}
+  .yr{font-weight:600;margin:10px 0 2px}
+  button.m{padding:6px 0;border:1px solid #bbb;border-radius:4px;background:#fff;cursor:pointer;font-size:13px}
+  button.m:hover{background:#e8f0fe}
+  button.m.done{background:#c8e6c9;border-color:#81c784;color:#1b5e20}
+  button.big{padding:8px 14px;margin:4px 6px 4px 0;border-radius:6px;border:1px solid #888;background:#fff;cursor:pointer}
+  .bar{margin:8px 0;font-size:14px} label{margin-right:12px}
+  code{background:#eee;padding:1px 4px;border-radius:3px}
+</style>
+</head>
+<body>
+<h1>期交所資料下載面板（半手動）</h1>
+<div class="note">
+  <b>用法</b><br>
+  ① 先用<b>同一個瀏覽器</b>打開 <a href="https://www.taifex.com.tw/cht/3/pcRatio" target="_blank">期交所 P/C 頁面</a>，等「驗證你是人類」的畫面過去、看到正常頁面。<br>
+  ② 回到這一頁，一個月份按一下，瀏覽器就會下載那個月的 CSV（存到「下載」資料夾）。按過的會變綠色，關掉再開也記得。<br>
+  ③ <b>請用正常速度按（大約 2～3 秒一個）</b>，不要連點；如果下載到的檔案很小或打不開，代表又跳出驗證，回到步驟 ① 再過一次。<br>
+  ④ 全部下載完，把這些 CSV 搬到一個資料夾，和 <code>taifex_整理.py</code> 放在一起，執行 <code>py taifex_整理.py</code>，會產生 <code>taifex_manual.zip</code> → 上傳給 Claude。
+</div>
+
+<h2>1. 臺指選擇權 Put/Call 比（2004 起）</h2>
+<div class="bar">先試「整年一次」：如果下載到的檔案有整年的資料（約 245 列），就用整年按鈕（23 次）；如果期交所說區間太長或只給一個月，改用下面的每月按鈕。</div>
+<div id="pcY"></div>
+<div id="pcM"></div>
+
+<h2>2. 期貨每日交易行情（含個股期，2010 起）</h2>
+<div class="bar">
+  「所有契約」的代號：
+  <label><input type="radio" name="cid" value="all" checked> all</label>
+  <label><input type="radio" name="cid" value="ALL"> ALL</label>
+  <label><input type="radio" name="cid" value=""> 空白</label>
+  ← 先按 <b>2026-12</b> 試一次：打開下載的 CSV，如果裡面有「CDF」「DHF」這類個股期代號就對了；只有 TX 或是錯誤訊息，就換另一個代號再試。
+</div>
+<div class="bar">建議先下載 <b>2020～2026</b>（研究最常用），有空再補更早的年份。每個月的檔案約數 MB。</div>
+<div id="sf"></div>
+
+<h2>進度</h2>
+<div class="bar" id="prog"></div>
+<button class="big" onclick="if(confirm('清除所有「已下載」標記？'))resetAll()">清除進度標記</button>
+
+<iframe name="dl" style="display:none"></iframe>
+<form id="f" method="post" target="dl" style="display:none"></form>
+
+<script>
+const BASE = "https://www.taifex.com.tw/cht/3/";
+const KEY = "taifex_panel_done_v1";
+let done = {};
+try { done = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { done = {}; }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(done)); } catch (e) {} prog(); }
+function fmt(d) { return d.getFullYear() + "/" + String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getDate()).padStart(2, "0"); }
+function lastDay(y, m) { return new Date(y, m, 0); }   // m：1～12
+
+function submit(endpoint, fields) {
+  const f = document.getElementById("f");
+  f.action = BASE + endpoint; f.innerHTML = "";
+  for (const [k, v] of Object.entries(fields)) {
+    const i = document.createElement("input"); i.type = "hidden"; i.name = k; i.value = v; f.appendChild(i);
+  }
+  f.submit();
+}
+
+function btn(id, label, onClick) {
+  const b = document.createElement("button"); b.className = "m" + (done[id] ? " done" : ""); b.textContent = label; b.title = id;
+  b.onclick = () => { onClick(); done[id] = new Date().toISOString(); b.classList.add("done"); save(); };
+  return b;
+}
+
+function pcYear(y) {
+  const end = y === 2026 ? new Date(2026, 11, 31) : new Date(y, 11, 31);
+  submit("pcRatioDown", { queryStartDate: fmt(new Date(y, 0, 1)), queryEndDate: fmt(end) });
+}
+function pcMonth(y, m) { submit("pcRatioDown", { queryStartDate: fmt(new Date(y, m - 1, 1)), queryEndDate: fmt(lastDay(y, m)) }); }
+function sfMonth(y, m) {
+  const cid = document.querySelector('input[name=cid]:checked').value;
+  submit("futDataDown", { down_type: "1", commodity_id: cid, commodity_id2: "", queryStartDate: fmt(new Date(y, m - 1, 1)), queryEndDate: fmt(lastDay(y, m)) });
+}
+
+function build() {
+  const pcY = document.getElementById("pcY"); pcY.innerHTML = '<div class="yr">整年一次</div>';
+  const g = document.createElement("div"); g.className = "grid";
+  for (let y = 2004; y <= 2026; y++) g.appendChild(btn("pcY" + y, String(y), () => pcYear(y)));
+  pcY.appendChild(g);
+
+  const pcM = document.getElementById("pcM"); pcM.innerHTML = "";
+  const det = document.createElement("details"); det.innerHTML = "<summary>每月按鈕（整年不行時才用）</summary>";
+  for (let y = 2004; y <= 2026; y++) {
+    const d = document.createElement("div"); d.className = "yr"; d.textContent = y; det.appendChild(d);
+    const gg = document.createElement("div"); gg.className = "grid";
+    for (let m = 1; m <= 12; m++) gg.appendChild(btn(`pc${y}-${m}`, `${m} 月`, () => pcMonth(y, m)));
+    det.appendChild(gg);
+  }
+  pcM.appendChild(det);
+
+  const sf = document.getElementById("sf"); sf.innerHTML = "";
+  for (let y = 2026; y >= 2010; y--) {
+    const d = document.createElement("div"); d.className = "yr"; d.textContent = y; sf.appendChild(d);
+    const gg = document.createElement("div"); gg.className = "grid";
+    for (let m = 1; m <= 12; m++) gg.appendChild(btn(`sf${y}-${m}`, `${m} 月`, () => sfMonth(y, m)));
+    sf.appendChild(gg);
+  }
+  prog();
+}
+function prog() {
+  const n = k => Object.keys(done).filter(x => x.startsWith(k)).length;
+  document.getElementById("prog").textContent =
+    `P/C 整年 ${n("pcY")}/23、P/C 每月 ${n("pc2") + n("pc1")}/276、期貨行情 ${n("sf")}/204`;
+}
+function resetAll() { done = {}; save(); build(); }
+build();
+</script>
+</body>
+</html>
