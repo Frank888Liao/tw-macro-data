@@ -1,8 +1,7 @@
 name: 期交所 OpenAPI
 
 on:
-  schedule:
-    - cron: "0 10 * * 1-5"     # 台北 18:00
+  # 2027-01-01：openapi.taifex.com.tw 從 GitHub 連線回 403，先停用排程，只留手動探測
   workflow_dispatch:
     inputs:
       cmd:
