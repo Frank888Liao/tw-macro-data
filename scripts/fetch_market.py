@@ -3,7 +3,7 @@
 
 每天上市（證交所 MI_INDEX）＋上櫃（櫃買 dailyQuotes）**所有**股票、ETF 的開高低收量值，包含之後下市的股票。
 產出：data/tw/market_daily/YYYY-MM.csv.gz（每月一檔，gzip 壓縮）
-  欄位：date,mkt,code,name,open,high,low,close,volume,value
+  欄位：date,mkt,code,name,open,high,low,close,volume,value（只留股票、ETF、特別股、TDR；不含權證、ETN）
   mkt＝TWSE（上市）／TPEX（上櫃）；volume＝成交股數；value＝成交金額（元）；價格未還原權息（還原用 data/corp/exdiv_twse.csv）
 用法：
   python scripts/fetch_market.py daily               最近 5 個平日（排程用；已有的日子跳過）
@@ -40,6 +40,31 @@ def save_month(y, m, rows):
         f.write(buf.getvalue().encode("utf-8"))      # mtime=0：同樣資料壓出來的檔案位元組相同，避免無意義的 git 變更
 
 
+def is_security(code):
+    """股票、ETF、特別股、TDR：4 碼數字、00 開頭的 ETF、4 碼數字＋英文字尾；排除權證（6 碼數字）、ETN 等"""
+    if len(code) == 4 and code.isdigit(): return True
+    if code.startswith("00"): return True
+    return len(code) in (5, 6) and code[:4].isdigit() and not code.isdigit()
+
+
+def tpex_quotes(d):
+    """上櫃：先要「不含權證」版本（快很多）；拿不到再退回 fetch_tw 的全部版本再過濾"""
+    import json
+    try:
+        j = json.loads(T.http(f"https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date={d:%Y/%m/%d}&type=EW&response=json", "tpex").decode("utf-8"))
+        O = {}
+        for t in T.tables(j):
+            if t.get("title") not in ("上櫃股票行情", "管理股票"): continue
+            F = t["fields"]
+            ic, iname, icl, ich, iop, ihi, ilo, ivol, ival = (T.idx(F, x) for x in ("代號", "名稱", "收盤", "漲跌", "開盤", "最高", "最低", "成交股數", "成交金額(元)"))
+            for r in t.get("data") or []:
+                O[str(r[ic]).strip()] = [str(r[iname]).strip(), T.num(r[icl]), T.num(r[ich]), T.num(r[ivol]), T.num(r[ival]), T.num(r[ihi]), T.num(r[ilo]), T.num(r[iop])]
+        if O: return O
+    except Exception:                                                         # noqa
+        pass
+    return T.tpex_quotes(d)
+
+
 TPEX_OK = True     # 上櫃連續失敗就暫停上櫃（避免每天重試浪費一分鐘）
 TPEX_FAIL = 0
 
@@ -51,12 +76,14 @@ def day_rows(d):
     tw = T.twse_quotes(d)
     if tw is None: return None
     for c, v in tw["L"].items():           # [名稱, 收盤, 漲跌, 成交股數, 成交金額, 最高, 最低, 開盤]
+        if not is_security(c): continue
         out.append(dict(date=d.isoformat(), mkt="TWSE", code=c, name=v[0], open=v[7], high=v[5], low=v[6], close=v[1], volume=v[3], value=v[4]))
     if TPEX_OK:
         try:
-            o = T.tpex_quotes(d)
+            o = tpex_quotes(d)
             if not o: raise ValueError("沒有資料")
             for c, v in o.items():
+                if not is_security(c): continue
                 out.append(dict(date=d.isoformat(), mkt="TPEX", code=c, name=v[0], open=v[7], high=v[5], low=v[6], close=v[1], volume=v[3], value=v[4]))
             TPEX_FAIL = 0
         except Exception as e:                                                # noqa  上櫃失敗不影響上市
