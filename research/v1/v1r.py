@@ -8,7 +8,7 @@ P/C 加碼：雲端只有 2025-03 以後的 P/C，所以所有版本都「不含
 import csv, math, sys, json, os
 import fut
 
-RAW = os.environ.get("V1_RAW", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "raw_daily"))   # 期交所日資料（使用者電腦下載，不放 repo）
+RAW = os.environ.get("V1_RAW", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "fut", "raw_daily"))   # 期交所日資料（2027-01-01 起放在 repo：data/fut/raw_daily，2004-01～2026-12）
 P = fut.load(RAW)
 IDX = {r["Date"]: float(r["Close"]) for r in csv.DictReader(open(os.environ.get("V1_TAIEX", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "tw", "taiex.csv"))))}
 DAYS = sorted(d for d, s in P if s == "day" and d in IDX)
