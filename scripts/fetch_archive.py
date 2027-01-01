@@ -17,7 +17,7 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 TZ = dt.timezone(dt.timedelta(hours=8))
 FRED_IDS = ["DFEDTARU", "DFEDTARL", "DFF", "DGS10", "DGS2", "DGS3MO", "T10Y2Y", "T10Y3M", "VIXCLS", "BAMLH0A0HYM2", "BAA10Y",
             "DTWEXBGS", "DCOILWTICO", "NFCI", "DEXTAUS", "DEXJPUS", "DFII10", "WALCL", "CPIAUCSL", "CPILFESL", "PCEPILFE",
-            "PPIFIS", "PAYEMS", "UNRATE", "ICSA", "RSAFS", "A191RL1Q225SBEA", "SP500", "NASDAQCOM", "DJIA", "GOLDAMGBD228NLBM"]
+            "PPIFIS", "PAYEMS", "UNRATE", "ICSA", "RSAFS", "A191RL1Q225SBEA", "SP500", "NASDAQCOM", "DJIA"]   # 黃金 GOLDAMGBD228NLBM 已被 FRED 下架（404）
 
 
 UA_FRED = {"User-Agent": "Mozilla/5.0 (tw-market-data; macro fetch)"}   # 和 fetch_macro.py 相同；假裝 Chrome 時 FRED 會一直逾時（2027-01-01 實測）

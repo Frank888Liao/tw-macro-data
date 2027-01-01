@@ -35,14 +35,14 @@
 | `data/fut/basis_daily.csv` | 期現貨價差 | 2026-07～今 | 每個交易日 | 期交所（fetch_fut.py） |
 | `data/tick/TX_1m/YYYY-MM-DD.csv` | 台指期 1 分 K | 2026-11-16 起（期交所只留 30 天，每天累積） | 每個交易日 | 期交所（scripts/fetch_tick.py） |
 | `data/macro/latest.json` | 美國與台灣總經（FRED 25 項、國發會景氣燈號與 PMI） | 最新值與近期序列 | 每天 2 次 | FRED、data.gov.tw（scripts/fetch_macro.py） |
-| `data/tw/market_daily/YYYY-MM.csv.gz` | **全市場每日行情**（上市＋上櫃所有股票、ETF，含日後下市股） | 2004 起（回補中）～今 | 每個交易日 | 證交所 MI_INDEX、櫃買 dailyQuotes（scripts/fetch_market.py） |
+| `data/tw/market_daily/YYYY-MM.csv.gz` | **全市場每日行情**（上市＋上櫃所有股票、ETF，含日後下市股） | 上市 2004-02-11～今、上櫃 2008～今（275 個月，838 萬列） | 每個交易日 | 證交所 MI_INDEX、櫃買 dailyQuotes（scripts/fetch_market.py） |
 | `data/fin/income/YYYYQn.csv.gz`、`data/fin/balance/YYYYQn.csv.gz` | **財報彙總**：綜合損益表、資產負債表（上市＋上櫃全體公司） | 2013Q1～2026Q3（55 季） | 每週（公布季會更新） | 公開資訊觀測站彙總報表（scripts/fetch_fin.py） |
 | `data/fut/pcr_daily.csv` | P/C 未平倉比（date,pcr_oi,source） | 2025-03-19～今（2004 起待使用者下載） | 併入排程 | 使用者下載檔＋chips_daily |
-| `data/archive/company/YYYY-MM.csv.gz` | 上市櫃公司基本資料快照（上市日期、產業、股本…） | 2027-01 起每月 | 每天覆蓋當月 | 證交所／櫃買 OpenAPI（scripts/fetch_archive.py） |
+| `data/archive/company/YYYY-MM.csv.gz` | 上市櫃公司基本資料快照（上市日期、產業、股本…；上市 1,101＋上櫃 906 家） | 2027-01 起每月 | 每天覆蓋當月 | 證交所／櫃買 OpenAPI（scripts/fetch_archive.py） |
 | `data/archive/industry/YYYY-MM.json` | 產業分類快照 | 2027-01 起每月 | 每天覆蓋當月 | fetch_archive.py |
 | `data/archive/ann/YYYY-MM.json` | 重大訊息永久保存 | 2026-12-22 起 | 每天 | fetch_archive.py |
 | `data/archive/revenue_first_seen.csv` | 月營收第一次出現在資料裡的日期（2027 前的標 before-2027-01-01） | 2027-01 起累積 | 每天 | fetch_archive.py |
-| `data/macro/fred/{序列}.csv` | FRED 31 項完整歷史（利率、VIX、信用利差、S&P 500、那斯達克、道瓊…） | 各序列最早～今 | 每週 | FRED（fetch_archive.py fred） |
+| `data/macro/fred/{序列}.csv` | FRED 30 項完整歷史（利率、VIX、信用利差、S&P 500、那斯達克、道瓊…） | 各序列最早～今（例：聯邦基金利率 1954 起、10 年公債 1962 起、VIX 1990 起、那斯達克 1971 起；高收益債利差只有近 3 年、S&P 500／道瓊只有近 10 年，FRED 授權限制） | 每週 | FRED（fetch_archive.py fred） |
 | `data/corp/delisted_twse.csv` | 終止上市公司（date,code,name） | 2001～今，268 家 | 每天 | 證交所（scripts/fetch_corp.py） |
 | `data/corp/exdiv_twse.csv` | 上市除權除息計算結果（還原權息用） | 2003-06～今，18,845 筆 | 每天 | 證交所 TWT49U（fetch_corp.py） |
 | `data/corp/tdcc/YYYY-MM-DD.csv` | 集保戶股權分散表（全市場 15 級距） | **2026-12-31 起每週累積**（官方只留最新一週） | 每週 | 集保結算所開放資料（fetch_corp.py） |
