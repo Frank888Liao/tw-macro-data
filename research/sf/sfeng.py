@@ -101,13 +101,21 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
     合約：有小型個股期的用 100 股，否則 2000 股（用當時價格，所以早年偏樂觀）
     2027-01-01 第三輪（GPT P0-02）：取整後再做一次合併檢查——全部持倉名目 ≤ max_expo × 權益（預設 1.0＝不自動加槓桿）。
     已持有的部位先佔額度；新倉依排名（prio 大＝優先，同分用代號）處理，放不下就減口數，一口都放不下就放棄。
-    回傳多了 reject（放棄的新倉次數）、cut（減少口數次數）、max_expo_seen（實際出現過的最大曝險）。"""
+    回傳多了 reject（放棄的新倉次數）、cut（減少口數次數）、max_expo_seen（實際出現過的最大曝險）。
+    2027-01-01 第四輪（GPT P0-01／P0-02／P1-01）：
+    · 估值價格（向前填補）和成交價格（當天原始開盤）分開：當天沒有開盤價（停牌）→ 不得買賣，部位原樣保留、繼續佔曝險。
+    · 開盤就鎖跌停（高＝低 ≤ 前收 91.5%）不得賣；開盤就鎖漲停（高＝低 ≥ 前收 108.5%）不得買。
+    · 容量不足一口就是 0 口（取消「至少賣 1 口」）：容量 0.9 口 → 0、1.5 口 → 1、3.8 口 → 3。
+    · 曝險檢查用「扣掉這次交易成本後的權益」：全部持倉名目 ≤ max_expo ×（權益 − 賣出成本 − 買進成本）。
+    多回傳 blocked_halt（停牌擋下的賣出次數）、blocked_limit（鎖跌停擋下的賣出次數）、cap_zero（容量 0 口賣不掉的次數）。"""
     import json
     mini = mini if mini is not None else set(json.load(open(os.path.join(HERE, 'sf_spec.json')))['mini'])
-    dates = S['dates']; Of = ffill(S['O']); Cf = S['Cf']; codes = S['codes']
+    dates = S['dates']; O = S['O']; Of = ffill(O); Cf = S['Cf']; codes = S['codes']
+    H = S.get('H'); L = S.get('L')
     i0 = dates.index(next(d for d in dates if d >= d0)); i1 = max(i for i, d in enumerate(dates) if d <= d1) if d1 else len(dates) - 1
     lotsz = np.array([100 if c in mini else 2000 for c in codes])
     cash = cap; pos = np.zeros(len(codes)); eqs = []; held_days = 0; want_days = 0; rej = cut = 0; mx = 0.0
+    b_halt = b_lim = cap_zero = 0
     if cap_pct:                        # 成交容量（2027-01-01）：每檔每天最多成交「前 20 天現股成交量中位數 × cap_pct」股
         if 'Vmed20' not in S:          # 只用到第 i 天收盤為止的資料（第 i+1 天開盤成交），不偷看未來
             from numpy.lib.stride_tricks import sliding_window_view
@@ -117,8 +125,21 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
         VMED = S['Vmed20']; cap_fill = cap_drop = 0
     if start_pos is not None:          # 接續上一段（資金模式 D 每月再平衡用）：帶著持倉與現金開始
         pos = np.array(start_pos, float); cash = float(start_cash)
+
+    def cap_lots(i, j):                # 容量可成交口數（無條件捨去；沒有成交量資料＝0）
+        lim = VMED[i, j] * cap_pct if np.isfinite(VMED[i, j]) else 0.0
+        return int(lim // lotsz[j])
+
     for i in range(i0, i1):
-        px = Of[i + 1]   # 第 i+1 天開盤成交
+        px = Of[i + 1]                 # 估值價格（停牌用最後一個價格）
+        tp = O[i + 1]                  # 成交價格：當天原始開盤，NaN＝停牌不能成交
+        halt = ~np.isfinite(tp)
+        if H is not None and L is not None:
+            flat = np.isfinite(H[i + 1]) & (H[i + 1] == L[i + 1])
+            lock_dn = flat & (H[i + 1] <= Cf[i] * 0.915)
+            lock_up = flat & (L[i + 1] >= Cf[i] * 1.085)
+        else:
+            lock_dn = lock_up = np.zeros(len(codes), bool)
         eq = cash + np.nansum(pos * px)
         if eq <= 0:      # 資產歸零：全部平倉、停止交易
             cash, pos = 0.0, np.zeros(len(codes)); eqs.append(0.0); continue
@@ -126,33 +147,40 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
         cand = np.where(tgt > 0)[0]
         for j in cand:                                         # 已持有就不調整（減少週轉），先佔額度
             if pos[j] > 0: new[j] = pos[j]
-        if cap_pct:                                            # 要賣的部位：每天最多賣容量上限（至少 1 口），賣不完隔天繼續賣
-            for j in np.where((pos > 0) & (tgt <= 0))[0]:
-                lim = VMED[i, j] * cap_pct if np.isfinite(VMED[i, j]) else 0
-                sell = max(int(lim // lotsz[j]), 1) * lotsz[j]
+        for j in np.where((pos > 0) & (tgt <= 0))[0]:          # 要賣的部位
+            if halt[j]: new[j] = pos[j]; b_halt += 1; continue       # 停牌：不能賣，原樣保留
+            if lock_dn[j]: new[j] = pos[j]; b_lim += 1; continue     # 開盤鎖跌停：賣不掉
+            if cap_pct:                                              # 每天最多賣容量上限，賣不完隔天繼續賣
+                sell = cap_lots(i, j) * lotsz[j]
+                if sell == 0: cap_zero += 1
                 if sell < pos[j]: new[j] = pos[j] - sell; cap_drop += 1
-        room = max_expo * eq - np.nansum(new * px)
+        fee_sell = np.nansum(np.abs(new - pos) * np.nan_to_num(tp)) * fee_side   # 賣出只會發生在有開盤價的標的
+        held = np.nansum(new * px); bought = 0.0
         key = lambda j: (-(prio[i, j] if prio is not None and np.isfinite(prio[i, j]) else 0.0), codes[j])
-        for j in sorted((j for j in cand if pos[j] == 0 and not np.isnan(px[j])), key=key):
-            nom = px[j] * lotsz[j]; budget = eq * tgt[j]
+        for j in sorted((j for j in cand if pos[j] == 0 and not halt[j] and not lock_up[j]), key=key):
+            nom = tp[j] * lotsz[j]; budget = eq * tgt[j]
             if nom > stretch * budget: continue                # 一口超過分配額 1.5 倍：買不起
             q = max(1, round(budget / nom))
             if cap_pct:                                        # 進場口數不超過容量上限；一口都不行就買不到
-                lim = VMED[i, j] * cap_pct if np.isfinite(VMED[i, j]) else 0
-                qc = int(lim // lotsz[j])
+                qc = cap_lots(i, j)
                 if qc < 1: cap_fill += 1; continue
                 if q > qc: q = qc; cap_fill += 1
-            fit = int(max(room, 0) // nom)
+            # 交易後檢查：held + bought + q·nom ≤ max_expo ×（eq − fee_sell − fee_side·(bought + q·nom)）
+            room = max_expo * (eq - fee_sell - fee_side * bought) - held - bought
+            fit = int(max(room, 0) // (nom * (1 + max_expo * fee_side)))
             if fit < 1: rej += 1; continue                     # 合併曝險放不下一口：放棄
             if q > fit: q = fit; cut += 1
-            new[j] = q * lotsz[j]; room -= q * nom
-        mx = max(mx, np.nansum(new * px) / eq)
+            new[j] = q * lotsz[j]; bought += q * nom
         want_days += (tgt > 0).sum(); held_days += ((new > 0) & (tgt > 0)).sum()
-        tr = np.nansum(np.abs(new - pos) * px); cash -= np.nansum((new - pos) * px) + tr * fee_side; pos = new
-        eqs.append(cash + np.nansum(pos * np.nan_to_num(Of[i + 1])))
+        d = new - pos; tpx = np.where(d != 0, np.nan_to_num(tp), 0.0)
+        cash -= np.sum(d * tpx) + np.sum(np.abs(d) * tpx) * fee_side; pos = new
+        eq_after = cash + np.nansum(pos * px)
+        if eq_after > 0: mx = max(mx, np.nansum(pos * px) / eq_after)
+        eqs.append(eq_after)
     eq = np.array([cap] + eqs); yrs = (i1 - i0) / 245   # eq[k]＝第 i0+k 天開盤成交後（k≥1）
     ds = [dates[i0]] + dates[i0 + 1:i1 + 1]
     cagr = (eq[-1] / cap) ** (1 / yrs) - 1 if eq[-1] > 0 else -1
     mdd = (eq / np.maximum.accumulate(eq) - 1).min()
     return dict(cagr=cagr, mdd=mdd, eq=eq, ds=ds, fill=held_days / max(want_days, 1), reject=rej, cut=cut, max_expo_seen=round(float(mx), 4),
-                pos=pos, cash=cash, lotsz=lotsz, cap_limited=(cap_fill if cap_pct else 0), cap_slow_exit=(cap_drop if cap_pct else 0))
+                pos=pos, cash=cash, lotsz=lotsz, cap_limited=(cap_fill if cap_pct else 0), cap_slow_exit=(cap_drop if cap_pct else 0),
+                blocked_halt=b_halt, blocked_limit=b_lim, cap_zero=cap_zero)

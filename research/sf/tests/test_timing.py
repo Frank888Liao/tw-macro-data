@@ -53,10 +53,10 @@ def test_year_end_lots():
     W = np.zeros((4, 1)); W[1:, 0] = 1
     r = E.run_lots(S, W, cap=1_000_000, d0='2025-12-29', d1='2025-12-31', mini=set())
     assert r['ds'][-1] == '2025-12-31'
-    # 100 元 × 2000 股 = 20 萬一口；100 萬 → 5 口 = 100 萬名目，費用 1500
-    assert abs(r['eq'][-1] - (1_000_000 - 1500)) < 1e-6
+    # 100 元 × 2000 股 = 20 萬一口；100 萬想買 5 口，但 5 口名目 100 萬 > 扣費後權益 998,500（第四輪 P1-01）→ 4 口，費用 1200
+    assert abs(r['eq'][-1] - (1_000_000 - 1200)) < 1e-6
     r2 = E.run_lots(S, W, cap=1_000_000, d0='2025-12-29', d1=None, mini=set())
-    assert abs(r2['eq'][-1] - (1_000_000 - 1500 + 5 * 2000 * 10)) < 1e-6
+    assert abs(r2['eq'][-1] - (1_000_000 - 1200 + 4 * 2000 * 10)) < 1e-6
 
 
 def test_fill_price_for_trailing_stop():
@@ -246,7 +246,9 @@ def test_gpt3_lots_combined_exposure():
     r = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini=set())
     assert r['max_expo_seen'] <= 1.0 + 1e-9 and r['reject'] >= 1
     r15 = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini=set(), max_expo=1.5)
-    assert 1.5 <= r15['max_expo_seen'] < 1.51               # 明確允許 1.5 倍時才會兩檔都買（之後扣費、價格變動造成的被動偏移不算新交易）
+    assert r15['max_expo_seen'] <= 1.5 and r15['reject'] >= 1     # 第四輪：30 萬名目 > 1.5 ×（20 萬 − 450 元成本）→ 第二檔仍放不下
+    r16 = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini=set(), max_expo=1.51)
+    assert 1.5 < r16['max_expo_seen'] <= 1.51                   # 明確允許 1.51 倍才兩檔都買
 
 
 def test_gpt3_lots_order_independent():
@@ -255,7 +257,7 @@ def test_gpt3_lots_order_independent():
     W = np.zeros((5, 2)); W[:, :] = .5
     prio = np.zeros((5, 2)); prio[:, 1] = 1                 # B 排名高
     a = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini=set(), prio=prio)
-    S2 = dict(S); S2.update(O=S['O'][:, ::-1], C=S['C'][:, ::-1], Cf=S['Cf'][:, ::-1], codes=S['codes'][::-1])
+    S2 = dict(S); S2.update(O=S['O'][:, ::-1], C=S['C'][:, ::-1], Cf=S['Cf'][:, ::-1], H=S['H'][:, ::-1], L=S['L'][:, ::-1], codes=S['codes'][::-1])
     b = E.run_lots(S2, W[:, ::-1], cap=200_000, d0=S['dates'][0], mini=set(), prio=prio[:, ::-1])
     assert list(a['eq']) == list(b['eq'])
 
@@ -279,3 +281,91 @@ def test_capacity_slow_exit():
     r = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini={'X'}, cap_pct=0.01)
     assert r['cap_slow_exit'] >= 5                                      # 每天只賣 1 口，要賣很多天
     assert r['pos'][0] == 0                                             # 最後還是賣完
+
+
+# ───────── 第四輪（GPT 2027-01-01）：停牌、容量歸零、成本後曝險 ─────────
+
+def _exit_case(opens, highs=None, lows=None, vol_after=2_000.0, cap_pct=0.5):
+    """第 22 天收盤決定買、第 23 天開盤買 40 口（小型 100 股，50 元 × 4000 股＝20 萬）；第 23 天起成交量萎縮，
+    第 33 天起 20 日中位數＝萎縮後的量；第 35 天收盤決定全賣 → 第 36 天起每天最多賣 vol_after × cap_pct 股"""
+    T = len(opens)
+    S = mk(opens, highs=highs, lows=lows); V = np.full((T, 1), 200_000.0); V[23:] = vol_after; S['V'] = V
+    W = np.zeros((T, 1)); W[22:36, 0] = 1
+    return S, W, dict(cap=200_000, d0=S['dates'][0], mini={'X'}, cap_pct=cap_pct, stretch=10)
+
+
+def test_gpt4_halt_during_partial_exit_no_fake_fill():
+    """GPT 第四輪 P0-01：分批賣出途中停牌（開盤 NaN）→ 當天不得成交，持股和現金都不變；復牌後照容量繼續賣"""
+    T = 70; o = [50.0] * T
+    o[50] = np.nan                                             # 第 50 天停牌
+    S, W, kw = _exit_case(o, vol_after=2_000.0, cap_pct=0.05)  # 20 日中位數 2000 股 × 5% = 100 股＝每天 1 口
+    # 只跑到第 49 天（停牌前一天）與第 50 天（停牌日），比較持股
+    a = E.run_lots(S, W, d1=S['dates'][49], **kw); b = E.run_lots(S, W, d1=S['dates'][50], **kw)
+    assert a['pos'][0] > 0                                     # 停牌前還沒賣完
+    assert b['pos'][0] == a['pos'][0] and b['cash'] == a['cash']   # 停牌日沒有任何成交
+    assert b['blocked_halt'] == a['blocked_halt'] + 1
+    c = E.run_lots(S, W, d1=S['dates'][51], **kw)
+    assert c['pos'][0] == a['pos'][0] - 100                    # 復牌後每天 1 口繼續賣
+
+
+def test_gpt4_halt_blocks_full_exit_without_capacity():
+    """沒有容量限制時，停牌日的出場也不得用前一天價格成交"""
+    o = [50.0] * 30; o[25] = np.nan; o[26] = 48.0
+    S = mk(o); W = np.zeros((30, 1)); W[20:24, 0] = 1          # 第 24 天收盤決定賣 → 第 25 天開盤（停牌）
+    r = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], d1=S['dates'][25], mini={'X'})
+    assert r['pos'][0] > 0 and r['blocked_halt'] == 1
+    r2 = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], d1=S['dates'][26], mini={'X'})
+    assert r2['pos'][0] == 0                                   # 復牌日用 48 元賣出，不是停牌前的 50 元
+    shares = r['pos'][0]; assert abs(r2['cash'] - (r['cash'] + shares * 48 * (1 - 0.0015))) < 1e-6
+    # 復牌價 40 元（比前收跌 20%、開盤鎖跌停）→ 復牌當天也賣不掉
+    S2 = mk([50.0] * 25 + [np.nan, 40.0, 40.0, 40.0, 40.0]); r3 = E.run_lots(S2, W, cap=200_000, d0=S2['dates'][0], d1=S2['dates'][26], mini={'X'})
+    assert r3['pos'][0] > 0 and r3['blocked_limit'] == 1
+
+
+def test_gpt4_zero_capacity_sells_nothing():
+    """GPT 第四輪 P0-02：容量 0 → 一股都不賣（取消至少 1 口）"""
+    T = 40; S, W, kw = _exit_case([50.0] * T, vol_after=0.0)
+    before = E.run_lots(S, W, d1=S['dates'][35], **kw)         # 決定賣出那天收盤時的持股（成本算進去後是 39 口）
+    r = E.run_lots(S, W, **kw)
+    assert before['pos'][0] > 0 and r['pos'][0] == before['pos'][0] and r['cap_zero'] >= 1
+
+
+def test_gpt4_fractional_capacity_floor():
+    """容量 0.3／0.9 口 → 0；1.5 口 → 1；3.8 口 → 3（小型 100 股一口）"""
+    for frac, lots in ((0.3, 0), (0.9, 0), (1.5, 1), (3.8, 3)):
+        T = 45; S, W, kw = _exit_case([50.0] * T, vol_after=frac * 100 / 0.5)
+        # 第 43 天開始 20 日中位數完全是萎縮後的量；只看那一天的賣出量
+        a = E.run_lots(S, W, d1=S['dates'][42], **kw); b = E.run_lots(S, W, d1=S['dates'][43], **kw)
+        assert a['pos'][0] - b['pos'][0] == lots * 100, (frac, a['pos'][0] - b['pos'][0])
+
+
+def test_gpt4_limit_down_during_partial_exit():
+    """分批賣出途中連續 3 天開盤鎖跌停 → 那 3 天不賣；之後恢復"""
+    T = 60; o = [50.0] * T; h = list(o); l = list(o)
+    px = 50.0
+    for k in (45, 46, 47):
+        px = round(px * 0.9, 2); o[k] = h[k] = l[k] = px
+    for k in range(48, T): o[k] = h[k] = l[k] = px
+    S, W, kw = _exit_case(o, highs=h, lows=l, vol_after=2_000.0, cap_pct=0.05)
+    a = E.run_lots(S, W, d1=S['dates'][44], **kw); b = E.run_lots(S, W, d1=S['dates'][47], **kw)
+    assert b['pos'][0] == a['pos'][0] and b['blocked_limit'] == a['blocked_limit'] + 3
+    c = E.run_lots(S, W, d1=S['dates'][48], **kw)
+    assert c['pos'][0] == a['pos'][0] - 100
+
+
+def test_gpt4_locked_limit_up_cannot_buy():
+    """開盤就鎖漲停 → 買不到"""
+    o = [50.0] * 30; h = list(o); l = list(o); o[23] = h[23] = l[23] = 55.0
+    for k in range(24, 30): o[k] = h[k] = l[k] = 55.0
+    S = mk(o, highs=h, lows=l); W = np.zeros((30, 1)); W[22, 0] = 1
+    r = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini={'X'})
+    assert r['eq'][-1] == 200_000 and r['pos'][0] == 0
+
+
+def test_gpt4_exposure_after_cost():
+    """GPT 第四輪 P1-01：20 萬、100 元、一口 2000 股＝名目 20 萬；扣成本後權益 199,700 → 曝險 100.15% > 100% → 不得成交"""
+    S = mk([100.0] * 5); W = np.zeros((5, 1)); W[:, 0] = 1
+    r = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini=set())
+    assert r['pos'][0] == 0 and r['reject'] >= 1 and r['cash'] == 200_000
+    r2 = E.run_lots(S, W, cap=200_400, d0=S['dates'][0], mini=set())   # 多 400 元：200,400 − 300 = 200,100 ≥ 20 萬 → 可以
+    assert r2['pos'][0] == 2000 and r2['max_expo_seen'] <= 1.0
