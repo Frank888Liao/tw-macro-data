@@ -1,0 +1,47 @@
+name: 公司行動與籌碼分散
+
+on:
+  schedule:
+    - cron: "30 9 * * 1-6"     # 台北 17:30：終止上市、除權息、集保股權分散（集保每週五後更新，已有的週次會跳過）
+  workflow_dispatch:
+    inputs:
+      cmd:
+        description: "daily／delisted／exdiv／tdcc"
+        default: "daily"
+      start:
+        description: "exdiv 回補起日 YYYY-MM-DD（空白＝最近 10 天）"
+        default: ""
+      end:
+        description: "exdiv 回補迄日 YYYY-MM-DD"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: corp-data
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 抓取
+        run: python scripts/fetch_corp.py ${{ github.event.inputs.cmd || 'daily' }} ${{ github.event.inputs.start }} ${{ github.event.inputs.end }}
+      - name: 存檔
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data/corp
+          if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
+          git commit -m "corp $(TZ=Asia/Taipei date +%F_%H%M)"
+          for i in 1 2 3; do
+            if git pull --rebase -X theirs && git push; then exit 0; fi
+            git rebase --abort 2>/dev/null; sleep $((i*10))
+          done
+          exit 1
