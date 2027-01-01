@@ -42,7 +42,8 @@
 | C3 | 人工可驗算案例、四捨五入、成本與規模、轉倉成本 | ✅ | test_hand_calculated_case、test_rounding_half_up、test_fees_and_scale、test_roll_cost_charged |
 | C4 | 預備金三模式、每次補回留紀錄；交易帳戶與總資產回撤分開 | ✅ | test_reserve_modes、test_two_drawdowns_are_separate |
 | C5 | 舊副本（txbt.run_f）和核心在歷史與 1,000 條壓力路徑上相同 | ✅ | research/v1/compare_copies.py、stress_core.py（需完整資料，非自動測試） |
-| C6 | 正式程式（v1_daily、v1_hist、stress、lab.js）改用核心 | ⬜ | |
+| C6 | 正式程式改用核心：txbt 引擎開關 V1_ENGINE＝old／core／both；v1_hist、stress 在 both 模式輸出新舊比對報告 | 🟡 | test_engine_switch.py（3 個）；真實資料 8 種組合逐日相同。lab.js（網頁實驗室）仍是獨立 JS 副本 |
+| C7 | 已知差異：斷頭時舊版 run_f／lab.js 扣手續費與稅，正式每日紙上與核心不扣 | ⬜ 待決定 | test_both_mode_records_known_liquidation_difference |
 
 ## D. 資料品質
 

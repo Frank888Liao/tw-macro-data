@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
 """第 4 步：用台指期真實價格（近月連續、結算前一天轉倉）回測，計入轉倉成本。
 訊號仍用加權指數計算（收盤算、隔天開盤用期貨成交），與加權指數代理版本比較。"""
-import sys
-import backtest as B, txdata, lab3
+import os, sys
+import backtest as B, txdata
+try:
+    import lab3                                   # 只有 main() 用到
+except ImportError:                               # noqa
+    lab3 = None
+
+# 2027-01-01 核心整合（GPT 第四輪開發順序第 2 步：新舊並跑）
+# V1_ENGINE＝old（預設，正式行為不變）／core（改用 core/v1acct.py）／both（兩個都跑、逐日比對，差異記在 SHADOW）
+ENGINE = os.environ.get("V1_ENGINE", "old")
+SHADOW = []        # both 模式的比對紀錄：每次呼叫一筆 {days, diff_days, max_diff, first_diff, old_end, core_end}
 
 FEE, TAX, SLIP, PV, IMR = B.FEE, B.TAX, B.SLIP_PTS, B.PV, B.IM_RATIO
 
@@ -15,8 +24,8 @@ def align(fut_path):
     return d, f, [pos[r["date"]] for r in f]
 
 
-def run_f(f, sig, i0, i1, cap=B.CAP0, lock=None):
-    """f：期貨列；sig[k]：第 k 列收盤決定的目標槓桿（k+1 列開盤執行）。"""
+def run_f_old(f, sig, i0, i1, cap=B.CAP0, lock=None):
+    """（舊副本）f：期貨列；sig[k]：第 k 列收盤決定的目標槓桿（k+1 列開盤執行）。"""
     E, n, R, base = float(cap), 0, 0.0, float(cap)
     eq, rolls, rollcost = [], 0, 0.0
     for t in range(i0, i1):
@@ -45,6 +54,41 @@ def run_f(f, sig, i0, i1, cap=B.CAP0, lock=None):
         E += n * PV * (c - o)
         eq.append((r["date"], E + R))
     return eq, rolls, rollcost
+
+
+def run_f_core(f, sig, i0, i1, cap=B.CAP0, lock=None):
+    """同 run_f_old 的輸入輸出，但帳戶計算交給共用核心 core/v1acct.py。
+    已知差異（都只在帳戶快倒時才會出現，歷史與 1,000 條壓力路徑上都沒有發生）：
+      ① 斷頭：舊版另扣手續費與期交稅並把權益壓到 ≥ 0；核心（和正式每日紙上交易相同）不扣
+      ② 舊版在「交易帳戶不夠開一口、預備金也沒了」時整段停止；核心繼續記錄（空手、權益不變），資產歸零才停止
+      ③ 核心另有收盤「風險指標 < 40% 先減一口」（保命規則③，v1 照規則時從未觸發）
+      ④ 核心的總資產四捨五入到元"""
+    here = os.path.dirname(os.path.abspath(__file__)); core = os.path.join(os.path.dirname(here), "core")
+    if core not in sys.path: sys.path.insert(0, core)
+    import v1acct as A
+    bars = [{"date": f[t]["date"], "pc": f[t]["pc"], "o": f[t]["o"], "h": f[t]["h"], "l": f[t]["l"], "c": f[t]["c"],
+             "roll": f[t]["roll"], "L": sig[t - 1]} for t in range(i0, i1)]
+    r = A.run(bars, cap=cap, kind="PROXY_TX", fee=FEE, tax=TAX, slip=SLIP, lock=(lock or 0),
+              reserve_mode="refill" if lock else "compound", check=False)
+    eq = [(e[0], e[1]) for e in r["equity"]]
+    rolls, rc, prev = 0, 0.0, 0
+    for b, e in zip(bars, r["equity"]):
+        if b["roll"] and prev:
+            rolls += 1; rc += prev * 2 * (FEE + SLIP * PV + b["pc"] * PV * TAX)
+        prev = e[2]
+    return eq, rolls, rc
+
+
+def run_f(f, sig, i0, i1, cap=B.CAP0, lock=None, engine=None):
+    eng = engine or ENGINE
+    if eng == "old": return run_f_old(f, sig, i0, i1, cap, lock)
+    if eng == "core": return run_f_core(f, sig, i0, i1, cap, lock)
+    o = run_f_old(f, sig, i0, i1, cap, lock); c = run_f_core(f, sig, i0, i1, cap, lock)
+    diffs = [(a[0], a[1], b[1]) for a, b in zip(o[0], c[0]) if abs(a[1] - b[1]) > 1]
+    SHADOW.append({"days": len(o[0]), "core_days": len(c[0]), "diff_days": len(diffs),
+                   "max_diff": max((abs(x - y) for _, x, y in diffs), default=0.0), "first_diff": diffs[0] if diffs else None,
+                   "old_end": o[0][-1][1] if o[0] else None, "core_end": c[0][-1][1] if c[0] else None})
+    return o                                      # both 模式仍以舊版結果為準（正式數字不變），差異只記錄
 
 
 def main(fut_path):

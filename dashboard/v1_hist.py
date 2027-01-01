@@ -41,6 +41,17 @@ def main(folder, out="out"):
     for k in ("p1", "p2", "all"):
         r = res[k]; print(k, r["from"], r["to"], f"v1 {r['cagr']:.1%} {r['mdd']:.1%} final {r['final']/1e4:.0f}萬 | 買進持有 {r['bh']['cagr']:.1%} {r['bh']['mdd']:.1%}")
     print("回撤事件", events[:6]); print("時間占比", snap["time_share"])
+    write_shadow(out, "v1_hist_shadow.json")
+
+def write_shadow(out, name):
+    """V1_ENGINE=both 時把新舊比對寫成報告（2027-01-01 核心整合）"""
+    if not txbt.SHADOW: return
+    tot = len(txbt.SHADOW); bad = [s for s in txbt.SHADOW if s["diff_days"] or s["days"] != s["core_days"]]
+    rep = {"calls": tot, "calls_with_diff": len(bad), "examples": bad[:10],
+           "結論": "新舊完全相同" if not bad else "有差異，詳見 examples（已知差異見 txbt.run_f_core 說明）"}
+    json.dump(rep, open(os.path.join(out, name), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print(f"新舊並跑：{tot} 次計算，{len(bad)} 次有差異 → {name}")
+
 
 if __name__ == "__main__":
     main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "out")

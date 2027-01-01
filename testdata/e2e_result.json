@@ -2,7 +2,10 @@
  "sf": {
   "end": 274774.4,
   "entries": 219,
-  "fill": 0.4886
+  "fill": 0.4886,
+  "target_entry_events": 10,
+  "trades_closed": 4,
+  "trades_open": 0
  },
  "v1": {
   "kind": "PROXY_TX",

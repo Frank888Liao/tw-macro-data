@@ -88,6 +88,17 @@ def main(folder, out="out"):
     res.update({"block": BLOCK, "years": YEARS, "records": len(recs)})
     json.dump(res, open(os.path.join(out, "v1_stress.json"), "w", encoding="utf-8"), ensure_ascii=False)
     print(json.dumps(res, ensure_ascii=False, indent=1))
+    write_shadow(out, "v1_stress_shadow.json")
+
+
+def write_shadow(out, name):
+    """V1_ENGINE=both 時把新舊比對寫成報告（2027-01-01 核心整合）"""
+    if not txbt.SHADOW: return
+    tot = len(txbt.SHADOW); bad = [s for s in txbt.SHADOW if s["diff_days"] or s["days"] != s["core_days"]]
+    rep = {"calls": tot, "calls_with_diff": len(bad), "examples": bad[:10],
+           "結論": "新舊完全相同" if not bad else "有差異，詳見 examples（已知差異見 txbt.run_f_core 說明）"}
+    json.dump(rep, open(os.path.join(out, name), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print(f"新舊並跑：{tot} 次計算，{len(bad)} 次有差異 → {name}")
 
 
 if __name__ == "__main__":
