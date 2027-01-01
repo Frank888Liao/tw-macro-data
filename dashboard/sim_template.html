@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>微台交易紀錄</title>
+<style>
+.viz-root{color-scheme:light;
+ --s0:#f4f3f0;--s1:#fcfcfb;--bd:#e2e1dc;--tp:#0b0b0b;--ts:#52514e;--tm:#7a7974;--grid:#ebeae6;
+ --c1:#2a78d6;--c2:#eb6834;--c3:#7a5bd0;--c4:#eda100;--up:#d03b3b;--dn:#1f8a4c;--acc:#2a78d6;--bad:#c4352f}
+@media (prefers-color-scheme: dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;
+ --s0:#121211;--s1:#1a1a19;--bd:#2e2e2c;--tp:#f0efec;--ts:#c3c2b7;--tm:#8f8e86;--grid:#2a2a28;
+ --c1:#3987e5;--c2:#d95926;--c3:#9a80e8;--c4:#c98500;--up:#e66767;--dn:#3bb273;--acc:#3987e5;--bad:#e66767}}
+:root[data-theme="dark"] .viz-root{color-scheme:dark;
+ --s0:#121211;--s1:#1a1a19;--bd:#2e2e2c;--tp:#f0efec;--ts:#c3c2b7;--tm:#8f8e86;--grid:#2a2a28;
+ --c1:#3987e5;--c2:#d95926;--c3:#9a80e8;--c4:#c98500;--up:#e66767;--dn:#3bb273;--acc:#3987e5;--bad:#e66767}
+*{box-sizing:border-box}body{margin:0}
+.viz-root{background:var(--s0);color:var(--tp);font:14px/1.55 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;min-height:100vh;padding:22px 14px 48px}
+.wrap{max-width:1080px;margin:0 auto}
+h1{font-size:23px;margin:0}.sub{color:var(--ts);margin:2px 0 12px;font-size:13px}
+h2{font-size:16px;margin:0 0 10px;color:var(--tp);font-weight:600}
+.card{background:var(--s1);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-bottom:14px}
+.tabs{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
+.tabs button{padding:8px 16px;border:1px solid var(--bd);border-radius:20px;background:var(--s1);color:var(--ts);font:inherit;font-weight:600;cursor:pointer}
+.tabs button.on{background:var(--tp);color:var(--s1);border-color:var(--tp)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile .k{font-size:12px;color:var(--ts)}.tile .v{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums}.tile .d{font-size:12px;color:var(--tm)}
+.up{color:var(--up)}.dn{color:var(--dn)}.muted{color:var(--tm);font-size:12px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+label{display:block;font-size:12px;color:var(--ts);margin:8px 0 3px}
+input,textarea,select{width:100%;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--s0);color:var(--tp);font:inherit;font-variant-numeric:tabular-nums}
+textarea{min-height:58px;resize:vertical}
+.row{display:flex;gap:10px}.row>div{flex:1}
+.seg{display:flex}.seg button{flex:1;padding:9px;border:1px solid var(--bd);background:var(--s0);color:var(--tp);font:inherit;font-weight:600;cursor:pointer}
+.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0;border-left:0}
+.seg button.on.b{background:var(--up);border-color:var(--up);color:#fff}.seg button.on.s{background:var(--dn);border-color:var(--dn);color:#fff}
+.btn{margin-top:12px;width:100%;padding:10px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn2{padding:4px 10px;border:1px solid var(--bd);border-radius:6px;background:var(--s0);color:var(--tp);font:inherit;font-size:12px;cursor:pointer}
+.warn{background:color-mix(in srgb,var(--c4) 16%,var(--s1));border:1px solid var(--c4);border-radius:10px;padding:8px 12px;margin:10px 0;font-size:13.5px}
+.info{background:color-mix(in srgb,var(--acc) 10%,var(--s1));border:1px solid color-mix(in srgb,var(--acc) 40%,var(--bd));border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13px}
+.err{background:color-mix(in srgb,var(--bad) 12%,var(--s1));border:1px solid var(--bad);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13.5px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:13px}
+th,td{padding:6px 7px;border-bottom:1px solid var(--bd);text-align:right;white-space:nowrap}
+th{color:var(--ts);font-weight:600;font-size:12px;background:var(--s1)}th:first-child,td:first-child{text-align:left}
+.tw{overflow-x:auto}
+.tws{overflow:auto;max-height:460px}.tws th{position:sticky;top:0;z-index:1}
+tr.idle td{color:var(--tm)}tr.idle td.act{font-style:italic}
+td.act{text-align:left}
+.beq{width:110px;padding:3px 6px;font-size:12.5px;text-align:right}
+.pill{display:inline-block;padding:0 7px;border-radius:9px;font-size:11px;border:1px solid var(--c4);color:var(--c4)}
+.ok{color:var(--dn)}
+svg{display:block;width:100%;height:auto}svg text{fill:var(--tm);font-size:11px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ts);margin-top:6px}.sw{display:inline-block;width:12px;height:3px;border-radius:2px;vertical-align:middle;margin-right:5px}
+.hd{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+a{color:var(--acc)}
+.next{border-color:color-mix(in srgb,var(--c2) 45%,var(--bd))}.next .k{font-size:12.5px;color:var(--ts)}.next .v{font-size:18px;margin:2px 0 4px}
+</style>
+</head>
+<body>
+<div class="viz-root"><div class="wrap">
+<h1>微台交易紀錄</h1>
+<p class="sub" id="sub"></p>
+<div id="dberr"></div>
+
+<div class="card next" id="next"></div>
+
+<div class="tabs" id="tabs">
+  <button data-a="auto" class="on">🤖 自動模擬（v1）</button>
+  <button data-a="real">💰 實盤對帳單</button>
+</div>
+<div id="intro"></div>
+
+<div class="card"><div class="tiles" id="tiles"></div></div>
+
+<div class="card">
+  <div class="hd"><h2 id="day_h">每日紀錄</h2><span class="muted" id="day_note"></span></div>
+  <div class="tws"><table id="days"></table></div>
+</div>
+
+<div class="card">
+  <h2>帳戶權益走勢</h2>
+  <div id="chart"></div>
+  <div class="legend" id="legend"></div>
+</div>
+
+<div id="realonly" style="display:none">
+<div class="grid2">
+  <div class="card">
+    <h2>記錄實際成交</h2>
+    <div class="seg" id="side"><button class="b on" data-s="B">買進</button><button class="s" data-s="S">賣出</button></div>
+    <div class="row">
+      <div><label>日期</label><input type="date" id="f_date"></div>
+      <div><label>口數</label><input type="number" id="f_lots" min="1" step="1" value="1"></div>
+    </div>
+    <div class="row">
+      <div><label>成交價（點）</label><input type="number" id="f_px" step="1"></div>
+      <div><label>合約月份</label><input type="text" id="f_ct" placeholder="例如 202701"></div>
+    </div>
+    <label>實際手續費＋期交稅（元，選填；照對帳單填，留空＝自動估）</label><input type="number" id="f_fee" step="1" placeholder="自動估">
+    <div id="chk"></div>
+    <div id="reasonbox" style="display:none"><label>跟 v1 不同，請寫理由（必填，之後檢討用）</label><textarea id="f_reason"></textarea></div>
+    <label>備註（選填）</label><input type="text" id="f_note" placeholder="例如：轉倉、App 下單">
+    <p class="muted" id="est" style="margin:8px 0 0"></p>
+    <button class="btn" id="submit">記錄這筆成交</button>
+    <p class="muted" id="msg" style="margin:6px 0 0"></p>
+  </div>
+  <div class="card">
+    <h2>實盤帳戶設定</h2>
+    <div class="row">
+      <div><label>入金（元）</label><input type="number" id="s_cap"></div>
+      <div><label>手續費（每口單邊，元）</label><input type="number" id="s_fee"></div>
+    </div>
+    <label>原始保證金（每口，元；留空＝依價格估約 8.5%）</label><input type="number" id="s_im" placeholder="自動">
+    <button class="btn" id="s_save" style="background:var(--ts)">儲存設定</button>
+    <p class="muted" style="margin-top:10px;line-height:1.7">
+    ・「入金」填匯進期貨戶的總額；之後再入金或出金，改這裡的總額。<br>
+    ・手續費留空會用上面的費率估；對帳單有實際金額就填實際的。<br>
+    ・未平倉損益用近月<b>收盤價</b>估，券商用<b>結算價</b>，每天差幾十～幾百元是正常的；差超過 2,000 元會標紅，通常是漏記或記錯一筆。<br>
+    ・<b>轉倉</b>：結算日前一天記兩筆（賣出舊月、買進新月），備註寫「轉倉」。<br>
+    ・資料存在這個頁面的資料庫，換裝置也看得到；Claude 也讀得到，可以請它檢討。</p>
+  </div>
+</div>
+<div class="card">
+  <h2>實際成交紀錄</h2>
+  <div class="tw"><table id="trades"></table></div>
+</div>
+</div>
+</div></div>
+
+<script id="simdata" type="application/json">__SIM__</script>
+<script>
+const S=JSON.parse(document.getElementById('simdata').textContent);
+const $=id=>document.getElementById(id);
+const num=(v,d=0)=>v==null||isNaN(v)?'—':(+v).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+const money=v=>(v<0?'−':'')+num(Math.abs(v))+' 元';
+const pm_=v=>Math.round(v)?(v>0?'+':'')+money(v):'0';
+const sgn=v=>v>0?'up':v<0?'dn':'';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const PV=S.defaults.pv, TAX=S.defaults.tax;
+const H=S.hist, last=H[H.length-1], HM=new Map(H.map(h=>[h[0],h]));
+const PE=S.paper.equity, PM=new Map(PE.map(e=>[e[0],e])), PT=S.paper.trades||null;
+const todayTW=new Date(Date.now()+8*3600e3).toISOString().slice(0,10);
+const REAL={orders:[],cfg:{cap:S.defaults.cap,fee:S.defaults.fee,im:null},beq:new Map()};
+let CUR='auto', SIDE='B', db=null, busy=false;
+
+$('sub').innerHTML=`最新近月收盤 ${last[0]}：<b>${num(last[1])}</b>（${last[2]}）｜結算日 ${S.settle}｜頁面更新 ${S.generated}｜<a href="https://claude.ai/artifact/MGbnCTVh6f5YBVHiHHDyw6">回看板</a>`;
+$('f_date').value=todayTW; $('f_px').value=Math.round(last[1]); $('f_ct').value=last[2]||'';
+
+// ---------- 自動模擬（v1 紙上交易） ----------
+function paperAt(d){let r=null;for(const e of PE){if(e[0]<=d)r=e;else break;}return r;}
+const paperLots=d=>{const e=paperAt(d);return e?e[2]:null;};
+const closeOf=d=>{const e=PM.get(d);if(e&&e[3]!=null)return e[3];const h=HM.get(d);return h?h[1]:null;};
+function autoActs(){   // 每天的自動動作
+  const m=new Map();
+  if(PT){PT.forEach(t=>{if(!m.has(t.date))m.set(t.date,[]);m.get(t.date).push(t);});return m;}
+  // 舊資料沒有成交明細：用每天口數變化推回來
+  let prev=0;PE.forEach(e=>{if(e[2]!==prev){m.set(e[0],[{act:e[2]>prev?'買進':'賣出',lots:Math.abs(e[2]-prev),hold:e[2],px:null,note:''}]);}prev=e[2];});
+  return m;
+}
+const AM=autoActs();
+const nextLots=()=>{const L=S.v1.lev||0,n=S.paper.now||{};if(!L)return 0;const eq=n.equity||S.defaults.cap,px=S.v1.fut_px||last[1];
+  return Math.max(0,Math.min(Math.round(L*eq/(px*PV)),Math.floor(eq/(Math.round(px*PV*S.defaults.imr/100)*100))));};
+
+function renderNext(){
+  const now=S.paper.now||{},cur=now.lots||0,nx=nextLots();
+  const act=nx>cur?`<b class="up">開盤買進 ${nx-cur} 口</b>（持有變 ${nx} 口）`:nx<cur?`<b class="dn">開盤賣出 ${cur-nx} 口</b>（持有變 ${nx} 口）`:(cur?`<b>續抱 ${cur} 口，不動</b>`:'<b>空手，不動</b>');
+  const ma60=S.v1.ma60;
+  const cond=cur||S.v1.lev?(ma60?`收盤跌破季線 ${num(ma60)} 就出場`:''):(ma60?`收盤站上季線 ${num(ma60)} 才會進場`:'');
+  $('next').innerHTML=`<div class="k">🤖 下一個交易日開盤，自動模擬會：</div><div class="v">${act}</div><div class="muted">依 ${S.v1.date} 收盤訊號：${esc(S.v1.why_text||'')}${cond?'｜'+cond:''}｜實盤要照做的話，同樣口數下單後到「實盤對帳單」記錄。</div>`;
+}
+
+// ---------- 實盤 ----------
+const imPer=px=>REAL.cfg.im?+REAL.cfg.im:Math.round(px*PV*S.defaults.imr/100)*100;
+const feeOf=o=>o.fee_act!=null&&o.fee_act!==''&&!isNaN(o.fee_act)?+o.fee_act:o.lots*(REAL.cfg.fee+o.price*PV*TAX);
+function apply(orders){
+  let n=0,avg=0,real=0,fees=0;
+  for(const o of orders){const s=o.side==='B'?1:-1;let q=o.lots;fees+=feeOf(o);
+    if(n===0||Math.sign(n)===s){avg=(avg*Math.abs(n)+o.price*q)/(Math.abs(n)+q);n+=s*q;}
+    else{const c=Math.min(q,Math.abs(n));real+=c*(o.price-avg)*Math.sign(n)*PV;n+=s*c;q-=c;if(n===0)avg=0;if(q>0){n=s*q;avg=o.price;}}}
+  return {n,avg,real,fees};
+}
+const sorted=()=>REAL.orders.slice().sort((a,b)=>a.date===b.date?(a.created||0)-(b.created||0):a.date<b.date?-1:1);
+function closeAt(d){let r=null;for(const h of H){if(h[0]<=d)r=h;else break;}return r;}
+function state(upto){const os=sorted().filter(o=>!upto||o.date<=upto);const r=apply(os);
+  const h=upto?closeAt(upto):last;const px=h?h[1]:(os.length?os[os.length-1].price:last[1]);
+  r.unreal=r.n?r.n*(px-r.avg)*PV:0;r.eq=REAL.cfg.cap+r.real-r.fees+r.unreal;r.px=px;return r;}
+function realDays(){const os=sorted();if(!os.length)return [];const st=os[0].date;
+  const set=new Set(H.filter(h=>h[0]>=st).map(h=>h[0]));os.forEach(o=>set.add(o.date));return [...set].sort();}
+
+function intro(){
+  $('intro').innerHTML=CUR==='auto'
+   ?`<div class="info">🤖 <b>自動模擬</b>：照 v1 規則，條件到了自動進場、條件到了自動出場（20 萬起始、每天收盤判斷、隔天開盤成交，已扣手續費、稅、滑價）。你不用做任何事，每個交易日一列，沒動作也會列出來。從 ${S.paper.start} 開始。</div>`
+   :'<div class="info">💰 <b>實盤對帳單</b>：記你在元大<b>真的成交</b>的單。每天收盤後可以把券商 App 的「權益數」填進每日對帳，頁面會算出差額；也會對照自動模擬當天的口數，看你有沒有照紀律。</div>';
+  $('realonly').style.display=CUR==='real'?'block':'none';
+}
+function tiles(T){$('tiles').innerHTML=T.map(x=>`<div class="tile"><div class="k">${x[0]}</div><div class="v">${x[1]}</div><div class="d">${x[2]}</div></div>`).join('');}
+
+function render(){
+  intro();renderNext();
+  if(CUR==='auto'){
+    const n=S.paper.now||{},cap=S.defaults.cap,eq=n.equity??cap,p2=PE.length>1?PE[PE.length-2][1]:cap,day=PE.length?PE[PE.length-1][1]-p2:0;
+    const acts=[...AM.values()].flat().filter(t=>t.act==='買進'||t.act==='賣出'||t.act==='斷頭').length;
+    tiles([['帳戶權益',money(eq),`起始 ${money(cap)}｜<span class="${sgn(eq-cap)}">${(eq>=cap?'+':'')+num((eq/cap-1)*100,1)}%</span>`],
+      ['最新一天損益',`<span class="${sgn(day)}">${pm_(day)}</span>`,PE.length?PE[PE.length-1][0]:'—'],
+      ['目前持有',n.lots?`多 ${n.lots} 口`:'空手',`共成交 ${acts} 次`],
+      ['回撤',`<span class="${(n.dd||0)<-0.3?'dn':''}">${num((n.dd||0)*100,1)}%</span>`,'離最高點；最大 '+num((n.dd_max||0)*100,1)+'%']]);
+    autoDays();
+  }else{
+    const st=state(),prev=state(H.length>1?H[H.length-2][0]:null),im=imPer(last[1]),used=Math.abs(st.n)*im,risk=used?st.eq/used:null;
+    const T=[['帳戶權益',money(st.eq),`入金 ${money(REAL.cfg.cap)}｜<span class="${sgn(st.eq-REAL.cfg.cap)}">${(st.eq>=REAL.cfg.cap?'+':'')+num((st.eq/REAL.cfg.cap-1)*100,1)}%</span>`],
+      ['最新交易日損益',`<span class="${sgn(st.eq-prev.eq)}">${pm_(st.eq-prev.eq)}</span>`,'以 '+last[0]+' 收盤估'],
+      ['持有',st.n?`${st.n>0?'多':'空'} ${Math.abs(st.n)} 口`:'空手',st.n?'均價 '+num(st.avg,1)+'｜未實現 '+money(st.unreal):'已實現 '+money(st.real)],
+      ['風險指標',risk==null?'—':`<span class="${risk<0.4?'dn':''}">${num(risk*100,0)}%</span>`,'<40% 依保命規則減碼']];
+    const lb=[...REAL.beq.entries()].sort((a,b)=>a[0]<b[0]?1:-1)[0];
+    if(lb){const df=lb[1]-state(lb[0]).eq;T.push(['最近一次對帳',`<span class="${Math.abs(df)>2000?'dn':'ok'}">${Math.abs(df)>2000?'⚠️':'✓'} 差 ${money(Math.abs(df))}</span>`,`${lb[0]} 券商 ${money(lb[1])}`]);}
+    tiles(T);realDaysTable();trades();check();
+  }
+  chart();
+}
+
+function autoDays(){
+  $('day_h').textContent='每日紀錄（自動模擬）';
+  if(!PE.length){$('days').innerHTML=`<tr><td class="muted">從 ${S.paper.start} 開始，第一個收盤後出現。</td></tr>`;$('day_note').textContent='';return;}
+  let prevEq=S.defaults.cap,prevC=(H.filter(h=>h[0]<PE[0][0]).pop()||[])[1]??null,idle=0;const rows=[];
+  PE.forEach(e=>{const d=e[0],c=closeOf(d),chg=c!=null&&prevC!=null?c-prevC:null,pnl=e[1]-prevEq,ts=AM.get(d)||[];
+    if(!ts.length)idle++;
+    const act=ts.length?ts.map(t=>`<span class="${t.act==='買進'?'up':'dn'}">${t.act} ${t.lots} 口</span>${t.px?' @'+num(t.px):''}${t.note?' <span class="muted">'+esc(t.note)+'</span>':''}`).join('<br>'):(e[2]?'續抱，沒動作':'空手，沒動作');
+    rows.push(`<tr class="${ts.length?'':'idle'}"><td>${d}</td><td>${c!=null?num(c):'—'}</td><td class="${sgn(chg)}">${chg==null?'—':(chg>0?'+':'')+num(chg)}</td><td class="act" style="white-space:normal;min-width:180px">${act}</td><td>${e[2]}</td><td class="${sgn(pnl)}">${pm_(pnl)}</td><td>${num(e[1])}</td></tr>`);
+    prevEq=e[1];if(c!=null)prevC=c;});
+  $('days').innerHTML='<tr><th>日期</th><th>近月收盤</th><th>漲跌</th><th style="text-align:left">自動動作</th><th>收盤持有</th><th>當日損益</th><th>權益</th></tr>'+rows.reverse().join('');
+  $('day_note').textContent=`共 ${PE.length} 個交易日｜有動作 ${PE.length-idle} 天、沒動作 ${idle} 天`;
+}
+
+function realDaysTable(){
+  $('day_h').textContent='每日對帳（實盤）';const ds=realDays(),os=sorted();
+  if(!ds.length){$('days').innerHTML='<tr><td class="muted" style="white-space:normal">記下第一筆實際成交後，從那天起每個交易日都會有一列（沒下單也會列）。</td></tr>';$('day_note').textContent='';return;}
+  const byD=new Map();os.forEach(o=>{if(!byD.has(o.date))byD.set(o.date,[]);byD.get(o.date).push(o);});
+  let prevEq=REAL.cfg.cap,prevPx=(H.filter(h=>h[0]<ds[0]).pop()||[])[1]??null,idle=0,match=0,cmp=0;const rows=[];
+  ds.forEach(d=>{const h=HM.get(d),s=state(d),pnl=s.eq-prevEq,od=byD.get(d)||[],chg=h&&prevPx!=null?h[1]-prevPx:null,pl=paperLots(d);
+    if(!od.length)idle++;
+    const act=od.length?od.map(o=>`<span class="${o.side==='B'?'up':'dn'}">${o.side==='B'?'買':'賣'} ${o.lots}</span> @${num(o.price)}${o.note&&/轉倉/.test(o.note)?' <span class="muted">轉倉</span>':''}`).join('，'):'沒下單';
+    let vs='—';if(pl!=null){cmp++;if(pl===s.n){match++;vs='<span class="ok">✓ 一致</span>';}else vs=`<span class="pill">自動 ${pl} 口</span>`;}
+    const b=REAL.beq.get(d),df=b!=null?b-s.eq:null;
+    rows.push(`<tr class="${od.length?'':'idle'}"><td>${d}</td><td>${h?num(h[1]):'<span class="muted">未更新</span>'}</td><td class="${sgn(chg)}">${chg==null?'—':(chg>0?'+':'')+num(chg)}</td><td class="act">${act}</td><td>${s.n}</td><td class="${sgn(pnl)}">${pm_(pnl)}</td><td>${num(s.eq)}</td><td>${vs}</td><td><input class="beq" type="number" data-beq="${d}" value="${b!=null?b:''}" placeholder="券商權益數"${db?'':' disabled'}></td><td class="${df==null?'':Math.abs(df)>2000?'dn':'ok'}">${df==null?'—':(df>0?'+':df<0?'−':'')+num(Math.abs(df))}</td></tr>`);
+    prevEq=s.eq;if(h)prevPx=h[1];});
+  $('days').innerHTML='<tr><th>日期</th><th>近月收盤</th><th>漲跌</th><th style="text-align:left">當天成交</th><th>收盤持有</th><th>當日損益</th><th>記錄權益</th><th>和自動模擬比</th><th>券商權益數</th><th>差額</th></tr>'+rows.reverse().join('');
+  $('day_note').textContent=`共 ${ds.length} 個交易日｜有下單 ${ds.length-idle} 天、沒下單 ${idle} 天${cmp?`｜持倉和自動模擬一致 ${match}/${cmp} 天`:''}`;
+  $('days').querySelectorAll('[data-beq]').forEach(inp=>inp.onchange=async()=>{
+    if(!db)return;const d=inp.dataset.beq,v=inp.value.trim();
+    try{if(v==='')await db.doc('realeq/'+d).delete();else{const n=+v;if(!(n>=0)){$('msg').textContent='權益數要填數字';return;}await db.doc('realeq/'+d).set({eq:n,created:Date.now()});}
+      $('msg').textContent='✅ '+d+' 券商權益數已存';}catch(e){$('msg').textContent='存檔失敗：'+(e.message||e.code);}});
+}
+
+function check(){
+  const st=state(),q=Math.max(0,parseInt($('f_lots').value)||0),px=+$('f_px').value||0,fd=$('f_date').value;
+  const past=fd&&fd<=(PE.length?PE[PE.length-1][0]:'')&&paperLots(fd)!=null;
+  const base=fd?state(fd):st,after=base.n+(SIDE==='B'?q:-q);
+  const tg=past?paperLots(fd):nextLots(),diff=after!==tg;
+  $('reasonbox').style.display=diff?'block':'none';
+  $('chk').innerHTML=diff?`<div class="warn">⚠️ 這筆之後持有 <b>${after} 口</b>，自動模擬${past?' '+fd+' 收盤':'下一個交易日'}是 <b>${tg} 口</b>。可以，但依保命規則④要寫理由。</div>`:(q?`<div class="muted" style="margin-top:8px">✓ 和自動模擬一致（${tg} 口）</div>`:'');
+  const imNeed=Math.abs(after)*imPer(px||last[1]),fv=$('f_fee').value;
+  const fe=fv!==''?+fv:q*(REAL.cfg.fee+px*PV*TAX);
+  $('est').innerHTML=q&&px?`名目 ${money(q*px*PV)}｜手續費＋稅${fv!==''?'':'約'} ${money(fe)}｜之後需原始保證金 ${money(imNeed)}${imNeed>st.eq?' <b class="dn">（超過權益）</b>':''}`:'';
+  return diff;
+}
+function trades(){
+  const os=sorted();let run=[];
+  const rows=os.map(o=>{run.push(o);const b=apply(run.slice(0,-1)),a=apply(run),r=a.real-b.real;
+    return `<tr><td>${o.date}</td><td class="${o.side==='B'?'up':'dn'}">${o.side==='B'?'買進':'賣出'}</td><td>${o.lots}</td><td>${num(o.price)}</td><td>${esc(o.ct||'—')}</td><td>${num(feeOf(o))}${o.fee_act!=null&&o.fee_act!==''?'':'<span class="muted">（估）</span>'}</td><td class="${sgn(r)}">${r?num(r):'—'}</td><td>${a.n}</td><td style="text-align:left;white-space:normal;max-width:260px">${o.manual?'<span class="pill">和 v1 不同</span> '+esc(o.reason||''):''}${o.note?'<span class="muted"> '+esc(o.note)+'</span>':''}</td><td>${db?`<button class="btn2" data-del="${esc(o.id)}">刪除</button>`:''}</td></tr>`;}).reverse();
+  $('trades').innerHTML='<tr><th>日期</th><th>買賣</th><th>口數</th><th>成交價</th><th>合約</th><th>費用</th><th>已實現</th><th>持有</th><th style="text-align:left">理由／備註</th><th></th></tr>'+(rows.join('')||'<tr><td colspan="10" class="muted">還沒有實際成交紀錄。</td></tr>');
+  $('trades').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+    if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='再按一次確認';setTimeout(()=>{b.dataset.armed='';b.textContent='刪除';},3000);return;}
+    b.disabled=true;try{await db.collection('real').doc(b.dataset.del).delete();}catch(e){$('msg').textContent='刪除失敗：'+(e.message||e.code);}});
+}
+
+function chart(){
+  const os=sorted(),rs=os.length?realDays().filter(d=>HM.has(d)):[];
+  const axis=[...new Set([...PE.map(e=>e[0]),...rs])].sort();
+  if(!axis.length){$('chart').innerHTML='<p class="muted">第一個收盤後出現。</p>';$('legend').innerHTML='';return;}
+  const series=[{name:'自動模擬（v1）',c:'var(--c2)',p:PE.map(e=>[e[0],e[1]])}];
+  if(CUR==='real'||rs.length)series.push({name:'實盤帳戶',c:'var(--c3)',p:rs.map(d=>[d,state(d).eq])});
+  const vals=series.flatMap(s=>s.p.map(p=>p[1])).concat([S.defaults.cap]);const lo=Math.min(...vals)*0.97,hi=Math.max(...vals)*1.03;
+  const W=760,Hh=230,L=64,R=12,T=10,B=24,n=axis.length,ix=new Map(axis.map((d,i)=>[d,i]));
+  const x=i=>L+(W-L-R)*(n>1?i/(n-1):0.5),y=v=>T+(Hh-T-B)*(1-(v-lo)/(hi-lo||1));
+  let s=`<svg viewBox="0 0 ${W} ${Hh}">`;
+  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4;s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${(v/1e4).toFixed(1)}萬</text>`;}
+  s+=`<line x1="${L}" x2="${W-R}" y1="${y(S.defaults.cap)}" y2="${y(S.defaults.cap)}" stroke="var(--tm)" stroke-dasharray="3 3"/>`;
+  const step=Math.max(1,Math.ceil(n/6));axis.forEach((d,i)=>{if(i%step===0||i===n-1)s+=`<text x="${x(i)}" y="${Hh-6}" text-anchor="middle">${d.slice(5)}</text>`;});
+  const path=(a,c)=>a.length?(a.length>1?`<path d="M${a.map(p=>x(ix.get(p[0]))+','+y(p[1])).join('L')}" fill="none" stroke="${c}" stroke-width="2"/>`:'')+`<circle cx="${x(ix.get(a[a.length-1][0]))}" cy="${y(a[a.length-1][1])}" r="2.5" fill="${c}"/>`:'';
+  series.forEach(se=>{s+=path(se.p,se.c);});
+  $('chart').innerHTML=s+'</svg>';
+  $('legend').innerHTML=series.map(se=>`<span><span class="sw" style="background:${se.c}"></span>${se.name}${se.p.length?'':'（還沒有紀錄）'}</span>`).join('');
+}
+
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{CUR=b.dataset.a;document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));$('msg').textContent='';render();});
+document.querySelectorAll('#side button').forEach(b=>b.onclick=()=>{SIDE=b.dataset.s;document.querySelectorAll('#side button').forEach(x=>x.classList.toggle('on',x===b));check();});
+['f_lots','f_px','f_fee','f_date'].forEach(id=>$(id).oninput=check);
+$('submit').onclick=async()=>{
+  if(busy)return;const q=parseInt($('f_lots').value),px=+$('f_px').value,date=$('f_date').value,fv=$('f_fee').value.trim();
+  if(!db){$('msg').textContent='資料庫還沒連上，無法存檔。';return;}
+  if(!(q>0)||!(px>0)||!date){$('msg').textContent='請填日期、口數、成交價。';return;}
+  if(fv!==''&&!(+fv>=0)){$('msg').textContent='手續費要填數字。';return;}
+  const diff=check(),reason=$('f_reason').value.trim();
+  if(diff&&!reason){$('msg').textContent='跟 v1 不同，請先寫理由。';$('f_reason').focus();return;}
+  busy=true;$('submit').disabled=true;$('msg').textContent='存檔中…';
+  const doc={date,side:SIDE,lots:q,price:px,ct:$('f_ct').value.trim(),manual:diff,reason:diff?reason:'',note:$('f_note').value.trim(),v1_lev:S.v1.lev,v1_date:S.v1.date,created:Date.now()};
+  if(fv!=='')doc.fee_act=+fv;
+  try{await db.collection('real').add(doc);$('msg').textContent='✅ 已記錄';$('f_reason').value='';$('f_note').value='';$('f_fee').value='';}
+  catch(e){$('msg').textContent='存檔失敗：'+(e.code==='quota_exceeded'?'資料庫已滿':e.message||e.code);}
+  busy=false;$('submit').disabled=false;
+};
+$('s_save').onclick=async()=>{
+  if(!db){$('msg').textContent='資料庫還沒連上';return;}
+  const c={cap:+$('s_cap').value||S.defaults.cap,fee:$('s_fee').value===''?S.defaults.fee:+$('s_fee').value,im:$('s_im').value?+$('s_im').value:null};
+  try{await db.doc('config/real').set(c);$('msg').textContent='✅ 設定已儲存';}catch(e){$('msg').textContent='設定存檔失敗：'+(e.message||e.code);}
+};
+function fillCfg(){$('s_cap').value=REAL.cfg.cap;$('s_fee').value=REAL.cfg.fee;$('s_im').value=REAL.cfg.im||'';}
+fillCfg();render();
+
+(async()=>{
+  try{db=await window.claude.use('db');}catch(e){db=null;}
+  if(!db){$('dberr').innerHTML='<div class="err">目前無法連到資料庫（需要登入 Claude）。自動模擬照常可看；實盤對帳單暫時不能記錄。</div>';$('submit').disabled=true;render();return;}
+  const timer=setTimeout(()=>{$('dberr').innerHTML='<div class="err">⏳ 資料庫連線較慢，實盤紀錄可能還沒載入。</div>';},10000);
+  db.doc('config/real').onSnapshot(s=>{if(s.exists){const d=s.data();REAL.cfg={cap:+d.cap||S.defaults.cap,fee:d.fee==null?S.defaults.fee:+d.fee,im:d.im||null};fillCfg();render();}},e=>{});
+  db.collection('real').onSnapshot(s=>{clearTimeout(timer);$('dberr').innerHTML='';REAL.orders=s.docs.map(d=>({id:d.id,...d.data()}));render();},
+    e=>{clearTimeout(timer);$('dberr').innerHTML='<div class="err">讀取實盤紀錄失敗：'+esc(e.message||e.code)+'</div>';});
+  db.collection('realeq').onSnapshot(s=>{REAL.beq=new Map(s.docs.map(d=>[d.id,+d.data().eq]));render();},e=>{});
+})();
+</script>
+</body>
+</html>
