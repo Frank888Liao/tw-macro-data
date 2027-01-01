@@ -35,8 +35,16 @@
 | `data/fut/basis_daily.csv` | 期現貨價差 | 2026-07～今 | 每個交易日 | 期交所（fetch_fut.py） |
 | `data/tick/TX_1m/YYYY-MM-DD.csv` | 台指期 1 分 K | 2026-11-16 起（期交所只留 30 天，每天累積） | 每個交易日 | 期交所（scripts/fetch_tick.py） |
 | `data/macro/latest.json` | 美國與台灣總經（FRED 25 項、國發會景氣燈號與 PMI） | 最新值與近期序列 | 每天 2 次 | FRED、data.gov.tw（scripts/fetch_macro.py） |
+| `data/tw/market_daily/YYYY-MM.csv.gz` | **全市場每日行情**（上市＋上櫃所有股票、ETF，含日後下市股） | 2004 起（回補中）～今 | 每個交易日 | 證交所 MI_INDEX、櫃買 dailyQuotes（scripts/fetch_market.py） |
+| `data/fin/income/YYYYQn.csv.gz`、`data/fin/balance/YYYYQn.csv.gz` | **財報彙總**：綜合損益表、資產負債表（上市＋上櫃全體公司） | 2013Q1 起（回補中） | 每週（公布季會更新） | 公開資訊觀測站彙總報表（scripts/fetch_fin.py） |
+| `data/fut/pcr_daily.csv` | P/C 未平倉比（date,pcr_oi,source） | 2025-03-19～今（2004 起待使用者下載） | 併入排程 | 使用者下載檔＋chips_daily |
+| `data/archive/company/YYYY-MM.csv.gz` | 上市櫃公司基本資料快照（上市日期、產業、股本…） | 2027-01 起每月 | 每天覆蓋當月 | 證交所／櫃買 OpenAPI（scripts/fetch_archive.py） |
+| `data/archive/industry/YYYY-MM.json` | 產業分類快照 | 2027-01 起每月 | 每天覆蓋當月 | fetch_archive.py |
+| `data/archive/ann/YYYY-MM.json` | 重大訊息永久保存 | 2026-12-22 起 | 每天 | fetch_archive.py |
+| `data/archive/revenue_first_seen.csv` | 月營收第一次出現在資料裡的日期（2027 前的標 before-2027-01-01） | 2027-01 起累積 | 每天 | fetch_archive.py |
+| `data/macro/fred/{序列}.csv` | FRED 31 項完整歷史（利率、VIX、信用利差、S&P 500、那斯達克、道瓊…） | 各序列最早～今 | 每週 | FRED（fetch_archive.py fred） |
 | `data/corp/delisted_twse.csv` | 終止上市公司（date,code,name） | 2001～今，268 家 | 每天 | 證交所（scripts/fetch_corp.py） |
-| `data/corp/exdiv_twse.csv` | 上市除權除息計算結果（還原權息用） | 2003-05～今（回補中） | 每天 | 證交所 TWT49U（fetch_corp.py） |
+| `data/corp/exdiv_twse.csv` | 上市除權除息計算結果（還原權息用） | 2003-06～今，18,845 筆 | 每天 | 證交所 TWT49U（fetch_corp.py） |
 | `data/corp/tdcc/YYYY-MM-DD.csv` | 集保戶股權分散表（全市場 15 級距） | **2026-12-31 起每週累積**（官方只留最新一週） | 每週 | 集保結算所開放資料（fetch_corp.py） |
 | `data/holidays.json` | 台股休市日 | 證交所公布的年度日程＋手動 | 每天 | 證交所 OpenAPI（scripts/fetch_holidays.py） |
 | `data/health.json` | **資料品質與時效檢查報告**（每個來源的狀態、新倉閘門） | 最新 | 每天排程跑完後 | core/datahealth.py |
@@ -86,6 +94,13 @@
 
 ### data/tick/TX_1m/YYYY-MM-DD.csv
 `session,dt,contract,open,high,low,close,volume`：dt＝該分鐘開始時間（台北）；volume＝口數。
+
+### data/tw/market_daily/YYYY-MM.csv.gz
+`date,mkt,code,name,open,high,low,close,volume,value`：mkt＝TWSE／TPEX；volume＝股數；value＝元；未還原權息。包含當天有交易的**所有**證券（不含權證），所以日後下市的股票也在裡面 → 可以重建當時的完整股票池。週六補行交易日不在每日排程內（fetch_tw.py fill 會補 days/）。讀法：`pandas.read_csv(path)`（自動解壓）或 Python `gzip.open(path, "rt")`。
+
+### data/fin/{income|balance}/YYYYQn.csv.gz（長格式）
+`year,season,mkt,code,name,table,field,value`：mkt＝sii（上市）／otc（上櫃）；table＝官方彙總表的第幾張（一般業、金融業、保險業…欄位不同）；field＝官方欄位原文（例：「營業收入」「營業毛利（毛損）」「本期淨利（淨損）」「基本每股盈餘（元）」「權益總額」）；value 單位仟元（EPS 為元）。
+**研究時的可得日期**：Q1→5/15、Q2→8/14、Q3→11/14、Q4→隔年 3/31（法定期限，保守）。損益表是「累計」數（Q2＝上半年），算單季要相減。
 
 ### data/corp/exdiv_twse.csv
 `date,code,name,close_before,ref_price,value,kind,limit_up,limit_down,open_ref,ex_div_ref`：除權息日、代號、名稱、除權息前收盤、除權息參考價、權值＋息值、權／息／權息、漲停價、跌停價、開盤競價基準、減除股利參考價。**還原係數＝ref_price ÷ close_before**（把除權息日以前的價格乘上它）。不含減資。
