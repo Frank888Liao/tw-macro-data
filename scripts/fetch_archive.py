@@ -95,15 +95,28 @@ def revenue_first_seen(today):
 
 
 def fred():
+    """FRED 完整歷史：一次要全部會逾時（2027-01-01 實測），改成每 10 年一段分批抓再接起來"""
     out = os.path.join(DATA, "macro", "fred"); os.makedirs(out, exist_ok=True); ok = 0
+    this_year = dt.date.today().year
     for sid in FRED_IDS:
-        try:
-            t = http(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}").decode("utf-8-sig")
-            if t.count("\n") < 10: print(f"! FRED {sid}：資料太少"); continue
-            open(os.path.join(out, f"{sid}.csv"), "w", encoding="utf-8").write(t); ok += 1
-            lines = t.strip().splitlines(); print(f"FRED {sid}：{len(lines) - 1} 筆 {lines[1][:10]}～{lines[-1][:10]}")
-        except Exception as e: print(f"! FRED {sid}：{e}")                       # noqa
-        time.sleep(1)
+        rows = {}; head = None; bad = 0
+        for y0 in range(1950, this_year + 1, 10):
+            u = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={y0}-01-01&coed={min(y0 + 9, this_year)}-12-31"
+            try:
+                t = http(u, timeout=60).decode("utf-8-sig").strip().splitlines()
+                head = head or t[0]
+                for line in t[1:]:
+                    d, _, v = line.partition(",")
+                    if v not in ("", "."): rows[d] = v
+            except Exception as e:                                            # noqa
+                bad += 1; print(f"  ! {sid} {y0}s：{str(e)[:80]}")
+            time.sleep(0.5)
+        if rows and bad == 0:
+            with open(os.path.join(out, f"{sid}.csv"), "w", encoding="utf-8") as f:
+                f.write((head or f"observation_date,{sid}") + "\n" + "\n".join(f"{d},{rows[d]}" for d in sorted(rows)) + "\n")
+            ok += 1; ds = sorted(rows); print(f"FRED {sid}：{len(rows)} 筆 {ds[0]}～{ds[-1]}", flush=True)
+        else:
+            print(f"! FRED {sid}：{'部分時段失敗，不存（避免半套資料）' if rows else '沒有資料'}", flush=True)
     print(f"FRED 完整序列 {ok}/{len(FRED_IDS)}")
 
 
