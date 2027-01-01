@@ -55,6 +55,7 @@ def run(bars, cap=200_000, kind="PROXY_TX", imr=IM_RATIO, fee=FEE, tax=TAX, slip
     assert reserve_mode in ("refill", "locked", "compound"), reserve_mode
     if check: check_bars(bars, hl=(kind != "EST_INDEX"))   # 估算行情的高低是推估、收盤是真實期貨，可能對不上
     if reserve_mode == "compound": lock = 0.0
+    imr_of = imr if callable(imr) else (lambda d, _v=imr: _v)     # 保證金比例可依日期變動（模擬期交所調高保證金）
     why_text = why_text or {}
     tpeak, tdd_max = float(cap), 0.0
     E, R, base, n = float(cap), 0.0, float(cap), int(start_lots)
@@ -68,7 +69,7 @@ def run(bars, cap=200_000, kind="PROXY_TX", imr=IM_RATIO, fee=FEE, tax=TAX, slip
         if lock and E >= 2 * base:
             mv = (E - base) * lock; E -= mv; R += mv; base = E; peak = E
             trades.append({"date": dt, "act": "獲利保留", "lots": n, "px": None, "note": f"移 {mv:,.0f} 元到預備金"})
-        im = fo * PV * imr
+        mr = imr_of(dt); im = fo * PV * mr
         if E < im and n == 0 and R > 0 and reserve_mode == "refill":
             mv = min(R, 2 * im - E); E += mv; R -= mv; base = E; peak = E
             trades.append({"date": dt, "act": "預備金補回", "lots": 0, "px": None, "note": f"從預備金移回 {mv:,.0f} 元"})
@@ -80,14 +81,14 @@ def run(bars, cap=200_000, kind="PROXY_TX", imr=IM_RATIO, fee=FEE, tax=TAX, slip
             trades.append({"date": dt, "act": "買進" if want > n else "賣出", "lots": abs(want - n), "hold": want,
                            "px": round(fo), "note": why_text.get(b.get("why"), b.get("why", ""))})
             n = want
-        if n and E + n * PV * (fl - fo) < LIQ * n * fl * PV * imr:
+        if n and E + n * PV * (fl - fo) < LIQ * n * fl * PV * mr:
             E += n * PV * (fl - 2 - fo)
             trades.append({"date": dt, "act": "斷頭", "lots": n, "hold": 0, "px": round(fl), "note": "風險指標 < 25%"})
             n = 0
         else:
             E += n * PV * (fc - fo)
         cut = 0
-        while n and E < risk_cut * n * fc * PV * imr:
+        while n and E < risk_cut * n * fc * PV * mr:
             E -= fee + fc * PV * tax + slip * PV; n -= 1; cut += 1
         if cut:
             trades.append({"date": dt, "act": "賣出", "lots": cut, "hold": n, "px": round(fc), "note": "風險指標 < 40%，先減碼"})

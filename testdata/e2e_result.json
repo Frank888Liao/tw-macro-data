@@ -144,6 +144,8 @@
    "dd": -0.3854,
    "dd_alert": false,
    "dd_max": -0.481,
+   "dd_total": -0.2342,
+   "dd_total_max": -0.2923,
    "equity": 946819,
    "lots": 0,
    "reserve": 485163,

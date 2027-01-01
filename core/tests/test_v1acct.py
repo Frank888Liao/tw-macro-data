@@ -149,3 +149,63 @@ def test_two_drawdowns_are_separate():
     """交易帳戶回撤（dd）和總資產回撤（dd_total）分開算：有預備金時總資產回撤比較小"""
     r = A.run(_boom_bars(), cap=200_000, kind="PROXY_TX", reserve_mode="locked")
     assert r["now"]["dd_max"] < r["now"]["dd_total_max"] <= 0
+
+
+# ---------------- 極端情境（GPT 第三輪 ❷ 補充測試）----------------
+def test_margin_hike_forces_fewer_lots():
+    """保證金突然從 8.5% 調到 30%：隔天開盤口數被「權益 ÷ 保證金」上限壓下來"""
+    bars = [bar("2026-01-05", 20000, 20000, L=3), bar("2026-01-06", 20000, 20000, L=3), bar("2026-01-07", 20000, 20000, L=3)]
+    hike = lambda d: 0.30 if d >= "2026-01-06" else 0.085
+    r = A.run(bars, cap=200_000, kind="PROXY_TX", imr=hike)
+    lots = [e[2] for e in r["equity"]]
+    assert lots[0] == 3 and lots[1] == int(r["equity"][0][1] // (20000 * 10 * 0.30))   # 199,907 ÷ 60,000 → 3；再提高看得更清楚
+    hike2 = lambda d: 0.45 if d >= "2026-01-06" else 0.085
+    r2 = A.run(bars, cap=200_000, kind="PROXY_TX", imr=hike2)
+    assert [e[2] for e in r2["equity"]][1] == 2 and r2["trades"][1]["act"] == "賣出"      # 199,907 ÷ 90,000 → 2 口
+
+
+def test_gap_down_open_reduces_lots():
+    """夜盤消息、開盤跳空 −12%：6 倍槓桿開盤時權益大縮水 → 開盤就依新權益把口數減下來（不會等到收盤）"""
+    bars = [bar("2026-01-05", 20000, 20000, L=6), bar("2026-01-06", 20000, 17600, h=17700, l=17500, c=17600, L=6)]
+    r = A.run(bars, cap=200_000, kind="PROXY_TX")
+    assert r["equity"][0][2] == 6 and r["trades"][1]["act"] == "賣出" and r["trades"][1]["date"] == "2026-01-06"
+    assert r["now"]["lots"] == round(6 * (200_000 - 6 * 31 - 6 * 10 * 2400) / (17600 * 10))   # 依跳空後權益重算
+
+
+def test_intraday_crash_liquidation():
+    """開盤正常、盤中崩跌 −15%：6 倍槓桿觸及斷頭線（風險指標 < 25%）→ 以最低價 −2 點平倉"""
+    bars = [bar("2026-01-05", 20000, 20000, L=6), bar("2026-01-06", 20000, 20000, h=20000, l=17000, c=17200, L=6)]
+    r = A.run(bars, cap=200_000, kind="PROXY_TX")
+    liq = [t for t in r["trades"] if t["act"] == "斷頭"]
+    assert liq and liq[0]["px"] == 17000 and r["now"]["lots"] == 0
+
+
+def test_roll_cost_charged():
+    """轉倉日持有 n 口：扣 n × 2 ×（手續費＋滑價＋期交稅）"""
+    b1 = bar("2026-01-05", 20000, 20000, L=3); b2 = bar("2026-01-06", 20000, 20000, L=3, roll=True)
+    r0 = A.run([b1, dict(b2, roll=False)], cap=200_000, kind="PROXY_TX")
+    r1 = A.run([b1, b2], cap=200_000, kind="PROXY_TX")
+    cost = 3 * 2 * (17 + 1 * 10 + 20000 * 10 * 0.00002)
+    assert abs((r0["equity"][-1][1] - r1["equity"][-1][1]) - cost) <= 1
+
+
+def test_risk_cut_40pct_boundary():
+    """收盤風險指標剛好在 40% 上下：高一點點不減碼、低一點點減一口（判斷用「小於」）"""
+    # 開盤 1 口、權益 E0；收盤 c 時 E = E0 + 10(c − o)，門檻 = 0.40 × c × 10 × 0.085
+    E0, o = 20000.0, 20000.0
+    c_eq = (E0 - 10 * o) / (0.40 * 10 * 0.085 - 10)          # 解 E0 + 10(c−o) = 0.034c
+    for dc, cut in ((+0.5, False), (-0.5, True)):
+        c = c_eq + dc
+        bars = [bar("2026-01-05", o, o, h=o, l=min(o, c), c=c, L=5.0)]      # L=5 → 開盤目標 0.5 口 → 四捨五入仍是 1 口
+        r = A.run(bars, cap=E0, kind="PROXY_TX", start_lots=1, imr=0.085)
+        assert any("40%" in t["note"] for t in r["trades"]) == cut, (dc, r["trades"])
+
+
+def test_fees_and_scale():
+    """成本越高權益越低；資金放大 10 倍，口數約放大 10 倍"""
+    bars = [bar("2026-01-05", 20000, 20000, c=20100), bar("2026-01-06", 20100, 20100, c=20300)]
+    lo = A.run(bars, cap=200_000, kind="PROXY_TX", fee=17)
+    hi = A.run(bars, cap=200_000, kind="PROXY_TX", fee=60, slip=3)
+    assert hi["now"]["equity"] < lo["now"]["equity"]
+    big = A.run(bars, cap=2_000_000, kind="PROXY_TX")
+    assert big["now"]["lots"] == 10 * lo["now"]["lots"]
