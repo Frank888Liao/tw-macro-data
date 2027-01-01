@@ -33,11 +33,17 @@ jobs:
           python-version: "3.12"
       - name: 抓取
         run: python scripts/fetch_corp.py ${{ github.event.inputs.cmd || 'daily' }} ${{ github.event.inputs.start }} ${{ github.event.inputs.end }}
+      - name: 只有最新一期的資料存檔（公司基本資料、產業、重大訊息、營收 first_seen）；週一另抓 FRED 完整序列
+        if: github.event_name == 'schedule' || github.event.inputs.cmd == 'daily'
+        continue-on-error: true
+        run: |
+          python scripts/fetch_archive.py daily
+          if [ "$(TZ=Asia/Taipei date +%u)" = "1" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then python scripts/fetch_archive.py fred; fi
       - name: 存檔
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A data/corp
+          git add -A data/corp data/archive data/macro/fred
           if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
           git commit -m "corp $(TZ=Asia/Taipei date +%F_%H%M)"
           for i in 1 2 3; do
