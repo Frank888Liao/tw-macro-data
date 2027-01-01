@@ -75,8 +75,10 @@ def run(S, W, lev=1.0, d0=None, d1=None):
     i1 = min(i1, T - 1)
     v = 1.0; w = np.zeros(W.shape[1]); expo = []; turn = 0; eq = []; ds = []
     for t in range(i0 + 1, i1 + 1):
+        if v <= 0:                           # 資產歸零：停止交易，之後都是 0（不會變負數再翻正）
+            eq.append(0.0); ds.append(dates[t]); expo.append(0.0); continue
         if t > i0 + 1:                       # 先結算昨天開盤到今天開盤
-            g = (w * R[t - 1]).sum(); v *= 1 + g
+            g = (w * R[t - 1]).sum(); v = max(v * (1 + g), 0.0)
             tot = 1 + g
             if tot > 0: w = w * (1 + R[t - 1]) / tot   # 權重隨價格漂移
         tgt = np.nan_to_num(W[t - 1]) * lev   # 昨天收盤決定、今天開盤成交
@@ -106,6 +108,8 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
     for i in range(i0, i1):
         px = Of[i + 1]   # 第 i+1 天開盤成交
         eq = cash + np.nansum(pos * px)
+        if eq <= 0:      # 資產歸零：全部平倉、停止交易
+            cash, pos = 0.0, np.zeros(len(codes)); eqs.append(0.0); continue
         tgt = np.nan_to_num(W[i]); new = np.zeros_like(pos)
         for j in np.where(tgt > 0)[0]:
             if np.isnan(px[j]): continue

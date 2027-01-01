@@ -224,14 +224,22 @@ def nosell(W):
         if i + 1 < T and np.isnan(O[i + 1, j]):
             k = i
             while k < T and W[k, j] > 0: W[k, j] = 0; k += 1
-    for j in range(N):
-        i = 1
-        while i < T - 1:
-            if W[i - 1, j] > 0 and W[i, j] == 0:        # 第 i 天收盤決定出場 → 第 i+1 天開盤賣
-                t = i + 1
-                locked = np.isnan(O[t, j]) or (H[t, j] == L[t, j] and H[t, j] <= Cf[i, j] * 0.915)
-                if locked: W[i, j] = W[i - 1, j]          # 賣不掉，多抱一天
-            i += 1
+    # 2027-01-01 第二輪修正（GPT P0-01）：依時間逐日處理。賣不掉的部位繼續佔用資金與名額；
+    # 當天新進場的部位若讓總曝險超過原本上限（原本當天權重合計，至少 1），就整筆放棄（和 nolock 同樣保守），
+    # 不假設還沒成交的賣單已經把錢放出來。
+    cap = np.maximum(W.sum(1), 1.0)
+    for i in range(1, T - 1):
+        stuck = []
+        for j in np.where((W[i - 1] > 0) & (W[i] == 0))[0]:   # 第 i 天收盤決定出場 → 第 i+1 天開盤賣
+            t = i + 1
+            if np.isnan(O[t, j]) or (H[t, j] == L[t, j] and H[t, j] <= Cf[i, j] * 0.915):
+                W[i, j] = W[i - 1, j]; stuck.append(j)       # 賣不掉，多抱一天
+        if stuck and W[i].sum() > cap[i] + 1e-9:
+            new = [j for j in np.where((W[i] > 0) & (W[i - 1] == 0))[0]][::-1]
+            for j in new:                                    # 從後面的新倉開始取消，直到不超過上限
+                if W[i].sum() <= cap[i] + 1e-9: break
+                k = i
+                while k < T and W[k, j] > 0: W[k, j] = 0; k += 1
     return W
 
 def build(c):
