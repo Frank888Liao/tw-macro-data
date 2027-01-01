@@ -117,6 +117,23 @@ def paper(d, lev, why, basis):
                     "dd_alert": E / peak - 1 <= DD_ALERT}}
 
 
+HEALTH_URL = "https://raw.githubusercontent.com/Frank888Liao/tw-macro-data/main/data/health.json"
+
+
+def load_health():
+    """讀 GitHub 排程產生的資料檢查報告；讀不到回傳 None（閘門會視同失敗）"""
+    try:
+        return json.loads(urllib.request.urlopen(HEALTH_URL, timeout=30).read().decode("utf-8"))
+    except Exception as e:  # noqa
+        print("! 讀不到 health.json：", e); return None
+
+
+def apply_gate(rep, strategy, lots_now, lots_want):
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "core"))
+    import datahealth
+    return datahealth.apply_gate(rep, strategy, lots_now, lots_want)
+
+
 def main(out):
     d, src = B.load()
     pcr, psrc = load_pcr()
@@ -140,10 +157,16 @@ def main(out):
         "fut_px": fut_px, "lots_20w": lots, "actual_lev_20w": round(lots * notional / CAP, 2),
         "recent": hist, "paper": paper(d, lev, why, basis), "sources": {"index": src, "pcr": psrc},
     }
+    # 2027-01-01 資料時效閘門（core/datahealth.py）：資料過期／失敗時只允許減倉；讀不到報告也擋下
+    health = load_health()
+    held = (res["paper"].get("now") or {}).get("lots", 0) if isinstance(res["paper"], dict) else 0
+    allowed, note = apply_gate(health, "tx.v1", held, lots)
+    res["gate"] = {"allowed_lots": allowed, "note": note, "level": (health or {}).get("level", "🔴"),
+                   "checked_at": (health or {}).get("checked_at"), "state": ((health or {}).get("gate", {}).get("tx.v1") or {}).get("state", "禁止新倉")}
     os.makedirs(out, exist_ok=True)
     json.dump(res, open(os.path.join(out, "v1.json"), "w", encoding="utf-8"), ensure_ascii=False)
     print("v1", res["date"], res["why_text"], "槓桿", L, "微台", lots, "口；P/C", res["pcr"], "z", res["pcr_z"],
-          "| 紙上交易", res["paper"]["status"])
+          "| 紙上交易", res["paper"]["status"], "| 資料閘門", res["gate"]["state"], res["gate"]["note"])
 
 
 if __name__ == "__main__":

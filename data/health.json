@@ -1,0 +1,150 @@
+{
+ "checked_at": "2027-01-01 12:18",
+ "level": "🟡",
+ "sources": {
+  "加權指數": {
+   "path": "data/tw/taiex.csv",
+   "critical_for": [
+    "tx.v1",
+    "tx.v1.buf2"
+   ],
+   "warnings": [],
+   "last": "2026-12-31",
+   "expected": "2026-12-31",
+   "status": "最新",
+   "why": "已有 2026-12-31 的資料"
+  },
+  "台指期日K（日盤）": {
+   "path": "data/fut/tx_daily.csv",
+   "critical_for": [
+    "tx.v1",
+    "tx.v1.buf2"
+   ],
+   "warnings": [
+    "2026-11-24 單日漲跌 +10.2%（請確認是否正確）"
+   ],
+   "last": "2026-12-31",
+   "expected": "2026-12-31",
+   "status": "最新",
+   "why": "已有 2026-12-31 的資料"
+  },
+  "P/C 未平倉比": {
+   "path": "data/fut/chips_daily.csv",
+   "critical_for": [
+    "tx.v1"
+   ],
+   "warnings": [
+    "最新一天「外資台指期淨未平倉」空白（不影響交易）"
+   ],
+   "last": "2026-12-31",
+   "expected": "2026-12-31",
+   "status": "最新",
+   "why": "已有 2026-12-31 的資料"
+  },
+  "期現貨價差": {
+   "path": "data/fut/basis_daily.csv",
+   "critical_for": [
+    "tx.v1",
+    "tx.v1.buf2"
+   ],
+   "warnings": [],
+   "last": "2026-12-31",
+   "expected": "2026-12-31",
+   "status": "最新",
+   "why": "已有 2026-12-31 的資料"
+  },
+  "個股行情": {
+   "path": "data/tw/days",
+   "critical_for": [
+    "sf.lu2rev",
+    "sf.combo3",
+    "sf.b10"
+   ],
+   "warnings": [],
+   "last": "2026-12-31",
+   "expected": "2026-12-31",
+   "status": "最新",
+   "why": "已有 2026-12-31 的資料"
+  },
+  "三大法人（現股）": {
+   "path": "data/insti/latest.json",
+   "critical_for": [],
+   "warnings": [],
+   "last": "2026-12-31",
+   "expected": "2026-12-31",
+   "status": "最新",
+   "why": "已有 2026-12-31 的資料"
+  },
+  "月營收": {
+   "path": "data/tw/revenue/2330.csv",
+   "critical_for": [
+    "sf.lu2rev",
+    "sf.combo3"
+   ],
+   "warnings": [],
+   "last": "2026-11",
+   "need": "2026-11",
+   "status": "最新",
+   "why": "已有 2026 年 11 月營收"
+  },
+  "總經": {
+   "path": "data/macro/latest.json",
+   "critical_for": [],
+   "warnings": [],
+   "last": "2027-01-01 11:56",
+   "status": "最新",
+   "why": "0 小時前更新（上限 36 小時）"
+  }
+ },
+ "gate": {
+  "tx.v1": {
+   "new_positions": true,
+   "state": "正常",
+   "why": "必要資料都是最新",
+   "needs": [
+    "加權指數",
+    "台指期日K（日盤）",
+    "P/C 未平倉比",
+    "期現貨價差"
+   ]
+  },
+  "tx.v1.buf2": {
+   "new_positions": true,
+   "state": "正常",
+   "why": "必要資料都是最新",
+   "needs": [
+    "加權指數",
+    "台指期日K（日盤）",
+    "期現貨價差"
+   ]
+  },
+  "sf.lu2rev": {
+   "new_positions": true,
+   "state": "正常",
+   "why": "必要資料都是最新",
+   "needs": [
+    "個股行情",
+    "月營收"
+   ]
+  },
+  "sf.combo3": {
+   "new_positions": true,
+   "state": "正常",
+   "why": "必要資料都是最新",
+   "needs": [
+    "個股行情",
+    "月營收"
+   ]
+  },
+  "sf.b10": {
+   "new_positions": true,
+   "state": "正常",
+   "why": "必要資料都是最新",
+   "needs": [
+    "個股行情"
+   ]
+  }
+ },
+ "hint": null,
+ "holidays_known": 1
+}

@@ -31,7 +31,7 @@
 | B8 | 台指期：保證金上限、40% 減碼（邊界）、25% 斷頭、保證金調高、開盤跳空 | ✅ | test_risk_cut_40pct_boundary、test_intraday_crash_liquidation、test_margin_hike_forces_fewer_lots、test_gap_down_open_reduces_lots |
 | B9 | 資產歸零就停止交易 | ✅ | test_equity_stops_at_zero、test_core_stops_at_zero |
 | B10 | 同產業曝險上限 | ⬜ | |
-| B11 | 無人值守時的自動降風險（資料過期、券商斷線 → 禁止新倉） | ⬜ | 見 ARCHITECTURE.md 第 0 節 |
+| B11 | 無人值守時的自動降風險：資料過期／失敗／讀不到報告 → 禁止新倉、只允許減倉（券商斷線待券商串接） | 🟡 | test_apply_gate；dashboard/v1_daily.py 已接（GitHub 副本） |
 
 ## C. 台指期核心（core/v1acct.py）
 
@@ -50,8 +50,11 @@
 | 編號 | 驗收條件 | 狀態 | 自動測試 |
 |---|---|---|---|
 | D1 | 拒絕重複日期、亂序、缺前收、無效價格、高低價矛盾 | ✅ | test_data_quality_rejects_bad_input（第四輪起不依賴 pytest） |
-| D2 | 研究程式缺少完整資料時直接報錯，不得默默用測試資料 | 🟡 | modes3.py 已加；其他研究程式待補 |
-| D3 | 看板資料時效：最新／尚未公布／過期／失敗；過期時禁止新倉 | ⬜ | |
+| D2 | 研究程式缺少完整資料時直接報錯，不得默默用測試資料 | 🟡 | modes3.py、decompose.py 已加；其他研究程式待補 |
+| D3 | 每個來源判斷最新／尚未公布／過期／失敗（含品質檢查：重複、亂序、缺欄、高低價矛盾、單日漲跌 > 10% 提醒） | ✅ | core/tests/test_datahealth.py（15 個） |
+| D4 | 休市日只認清單（證交所排程＋手動），不自行推定；主要來源同一天全缺 → 提醒並維持禁止新倉 | ✅ | test_missing_all_market_data_is_never_assumed_holiday、test_known_holiday_is_skipped |
+| D5 | GitHub 每日排程產生 data/health.json、更新 data/holidays.json | ✅ | tw-daily.yml |
+| D6 | 看板畫面顯示資料狀態燈號 | ⬜ | 原型已有樣式，正式看板待介面整合 |
 
 ## E. 資金管理
 
