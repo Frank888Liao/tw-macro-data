@@ -43,6 +43,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p data/corp data/archive data/macro/fred   # 資料夾不存在時 git add 會直接報錯（2027-01-01 的失敗原因）
           git add -A data/corp data/archive data/macro/fred
           if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
           git commit -m "corp $(TZ=Asia/Taipei date +%F_%H%M)"
