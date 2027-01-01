@@ -29,12 +29,16 @@ def test_same_without_lock():
     assert all(abs(a[1] - b[1]) <= 1 for a, b in zip(o[0], c[0]))
 
 
-def test_both_mode_records_known_liquidation_difference():
-    """盤中崩跌斷頭：舊版扣斷頭手續費、核心不扣（已知差異①）→ both 模式要記下來，且回傳仍是舊版結果"""
+def test_liquidation_cost_unified_and_ruin_difference_recorded():
+    """帳務 1.0.1：盤中崩跌斷頭，舊版與核心都扣手續費＋期交稅、權益不壓到 0 → 每一天金額相同。
+    帳戶歸零後：舊版多記一天再停止、核心當天就停止（已知差異②）→ both 模式要記下天數不同，回傳仍是舊版結果"""
     px = [20000.0] * 5
-    f = rows(px); f[3] = dict(f[3], l=14000.0)                     # 第 3 天盤中跌 30%
+    f = rows(px); f[3] = dict(f[3], l=14000.0)                     # 第 3 天盤中跌 30%，4 倍槓桿 → 虧光
     sig = [4.0] * 5
     txbt.SHADOW.clear()
     r = txbt.run_f(f, sig, 1, len(f), cap=200_000, engine="both")
     o = txbt.run_f(f, sig, 1, len(f), cap=200_000, engine="old")
-    assert r == o and len(txbt.SHADOW) == 1 and txbt.SHADOW[0]["diff_days"] >= 1
+    sh = txbt.SHADOW[0]
+    assert r == o and sh["diff_days"] == 0 and sh["days"] != sh["core_days"]
+    c = txbt.run_f(f, sig, 1, len(f), cap=200_000, engine="core")
+    assert c[0][-1][1] < 0                                          # 欠款照算，不壓到 0

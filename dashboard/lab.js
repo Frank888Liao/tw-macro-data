@@ -169,7 +169,7 @@ function runTX(p,D,lev,i0,i1,keepLog){const PV=SP.pv,IM=p.imr/100,FEE=p.fee,TAX=
     if(E<im&&n===0&&L!==0){if(R>=o*PV*IM*2){const add=Math.min(R,o*PV*IM*2-E);E+=add;R-=add;}else{ruin=D.d[t];eq.push(E+R);break;}}
     let want=Math.trunc(Math.abs(L)*E/(o*PV))*(L>=0?1:-1);const cn=Math.floor(Math.max(E,0)/im);want=Math.max(-cn,Math.min(cn,want));
     if(want!==n){const dn=Math.abs(want-n);E-=dn*(FEE+o*PV*TAX+SL*PV);tr+=dn;if(keepLog)log.push([D.d[t],n,want,o]);n=want;}
-    if(n!==0){const w=n>0?l:h,ew=E+n*PV*(w-o);if(ew<0.25*Math.abs(n)*w*PV*IM){const px=n>0?w-2:w+2;E+=n*PV*(px-o)-Math.abs(n)*(FEE+px*PV*TAX);if(keepLog)log.push([D.d[t],n,0,px,'斷頭']);n=0;liq++;E=Math.max(E,0);eq.push(E+R);continue;}}
+    if(n!==0){const w=n>0?l:h,ew=E+n*PV*(w-o);if(ew<0.25*Math.abs(n)*w*PV*IM){const px=n>0?w-2:w+2;E+=n*PV*(px-o)-Math.abs(n)*(FEE+px*PV*TAX);if(keepLog)log.push([D.d[t],n,0,px,'斷頭']);n=0;liq++;/* 帳務 1.0.1：不壓到 0 */eq.push(E+R);continue;}}
     E+=n*PV*(cl-o);eq.push(E+R);if(E<=0&&R<=0){ruin=D.d[t];break;}}
   return {eq,tr,liq,ruin,locked:R,log};}
 function btTX(p,y0,y1,keepLog){const s=sigTX(p,TX),[a,b]=idxRange(TX.d,y0,y1),r=runTX(p,TX,s.lev,a,b,keepLog);r.d=TX.d.slice(a,a+r.eq.length);r.why=s.why;r.lev=s.lev;r.mA=s.mA;r.a=a;r.st=stat(r.eq,p.cap);return r;}

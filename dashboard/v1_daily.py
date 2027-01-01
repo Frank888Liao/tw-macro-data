@@ -99,7 +99,7 @@ def paper(d, lev, why, basis):
                            "px": round(fo), "note": S.WHY_TEXT.get(why[t - 1], why[t - 1])})
             n = want
         if n and E + n * PV * (fl - fo) < 0.25 * n * fl * PV * IMR:
-            E += n * PV * (fl - 2 - fo); trades.append({"date": dt, "act": "斷頭", "lots": n, "hold": 0, "px": round(fl), "note": "風險指標 < 25%"})
+            E += n * PV * (fl - 2 - fo) - n * (FEE + (fl - 2) * PV * TAX); trades.append({"date": dt, "act": "斷頭", "lots": n, "hold": 0, "px": round(fl), "note": "風險指標 < 25%"})
             n = 0
         else:
             E += n * PV * (fc - fo)

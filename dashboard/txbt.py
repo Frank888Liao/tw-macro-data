@@ -49,7 +49,7 @@ def run_f_old(f, sig, i0, i1, cap=B.CAP0, lock=None):
             E -= abs(want - n) * (FEE + o * PV * TAX + SLIP * PV); n = want
         if n and E + n * PV * (l - o) < 0.25 * n * l * PV * IMR:
             px = l - 2
-            E += n * PV * (px - o) - n * (FEE + px * PV * TAX); n = 0; E = max(E, 0)
+            E += n * PV * (px - o) - n * (FEE + px * PV * TAX); n = 0   # 帳務 1.0.1：不壓到 0（欠款照算）
             eq.append((r["date"], E + R)); continue
         E += n * PV * (c - o)
         eq.append((r["date"], E + R))
@@ -59,7 +59,7 @@ def run_f_old(f, sig, i0, i1, cap=B.CAP0, lock=None):
 def run_f_core(f, sig, i0, i1, cap=B.CAP0, lock=None):
     """同 run_f_old 的輸入輸出，但帳戶計算交給共用核心 core/v1acct.py。
     已知差異（都只在帳戶快倒時才會出現，歷史與 1,000 條壓力路徑上都沒有發生）：
-      ① 斷頭：舊版另扣手續費與期交稅並把權益壓到 ≥ 0；核心（和正式每日紙上交易相同）不扣
+      ①（帳務 1.0.1 起已統一：斷頭都扣手續費＋期交稅、權益不壓到 0）
       ② 舊版在「交易帳戶不夠開一口、預備金也沒了」時整段停止；核心繼續記錄（空手、權益不變），資產歸零才停止
       ③ 核心另有收盤「風險指標 < 40% 先減一口」（保命規則③，v1 照規則時從未觸發）
       ④ 核心的總資產四捨五入到元"""
