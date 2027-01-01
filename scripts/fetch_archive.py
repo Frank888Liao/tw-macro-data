@@ -20,9 +20,9 @@ FRED_IDS = ["DFEDTARU", "DFEDTARL", "DFF", "DGS10", "DGS2", "DGS3MO", "T10Y2Y", 
             "PPIFIS", "PAYEMS", "UNRATE", "ICSA", "RSAFS", "A191RL1Q225SBEA", "SP500", "NASDAQCOM", "DJIA", "GOLDAMGBD228NLBM"]
 
 
-def http(u, timeout=120):
+def http(u, timeout=45, tries=2):
     err = None
-    for k in range(3):
+    for k in range(tries):
         try: return urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=timeout).read()
         except Exception as e: err = e; time.sleep(5 * (k + 1))                    # noqa
     raise RuntimeError(f"{u}：{err}")

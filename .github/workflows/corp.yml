@@ -33,12 +33,17 @@ jobs:
           python-version: "3.12"
       - name: 抓取
         run: python scripts/fetch_corp.py ${{ github.event.inputs.cmd || 'daily' }} ${{ github.event.inputs.start }} ${{ github.event.inputs.end }}
-      - name: 只有最新一期的資料存檔（公司基本資料、產業、重大訊息、營收 first_seen）；週一另抓 FRED 完整序列
+      - name: 只有最新一期的資料存檔（公司基本資料、產業、重大訊息、營收 first_seen）
         if: github.event_name == 'schedule' || github.event.inputs.cmd == 'daily'
         continue-on-error: true
+        timeout-minutes: 10
+        run: python -u scripts/fetch_archive.py daily
+      - name: FRED 完整序列（週一，或手動 daily 時）
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.cmd == 'daily' || github.event_name == 'schedule'
+        continue-on-error: true
+        timeout-minutes: 20
         run: |
-          python scripts/fetch_archive.py daily
-          if [ "$(TZ=Asia/Taipei date +%u)" = "1" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then python scripts/fetch_archive.py fred; fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$(TZ=Asia/Taipei date +%u)" = "1" ]; then python -u scripts/fetch_archive.py fred; else echo "非週一，略過"; fi
       - name: 存檔
         run: |
           git config user.name "github-actions[bot]"
