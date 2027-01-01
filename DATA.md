@@ -36,7 +36,7 @@
 | `data/tick/TX_1m/YYYY-MM-DD.csv` | 台指期 1 分 K | 2026-11-16 起（期交所只留 30 天，每天累積） | 每個交易日 | 期交所（scripts/fetch_tick.py） |
 | `data/macro/latest.json` | 美國與台灣總經（FRED 25 項、國發會景氣燈號與 PMI） | 最新值與近期序列 | 每天 2 次 | FRED、data.gov.tw（scripts/fetch_macro.py） |
 | `data/tw/market_daily/YYYY-MM.csv.gz` | **全市場每日行情**（上市＋上櫃所有股票、ETF，含日後下市股） | 2004 起（回補中）～今 | 每個交易日 | 證交所 MI_INDEX、櫃買 dailyQuotes（scripts/fetch_market.py） |
-| `data/fin/income/YYYYQn.csv.gz`、`data/fin/balance/YYYYQn.csv.gz` | **財報彙總**：綜合損益表、資產負債表（上市＋上櫃全體公司） | 2013Q1 起（回補中） | 每週（公布季會更新） | 公開資訊觀測站彙總報表（scripts/fetch_fin.py） |
+| `data/fin/income/YYYYQn.csv.gz`、`data/fin/balance/YYYYQn.csv.gz` | **財報彙總**：綜合損益表、資產負債表（上市＋上櫃全體公司） | 2013Q1～2026Q3（55 季） | 每週（公布季會更新） | 公開資訊觀測站彙總報表（scripts/fetch_fin.py） |
 | `data/fut/pcr_daily.csv` | P/C 未平倉比（date,pcr_oi,source） | 2025-03-19～今（2004 起待使用者下載） | 併入排程 | 使用者下載檔＋chips_daily |
 | `data/archive/company/YYYY-MM.csv.gz` | 上市櫃公司基本資料快照（上市日期、產業、股本…） | 2027-01 起每月 | 每天覆蓋當月 | 證交所／櫃買 OpenAPI（scripts/fetch_archive.py） |
 | `data/archive/industry/YYYY-MM.json` | 產業分類快照 | 2027-01 起每月 | 每天覆蓋當月 | fetch_archive.py |
