@@ -48,6 +48,9 @@ jobs:
         run: |
           python scripts/fetch_tw.py recent 10
           python scripts/fetch_tw.py fill 20
+      - name: 全市場每日行情永久保存
+        continue-on-error: true
+        run: python scripts/fetch_market.py daily
       - name: 休市日程（證交所）
         continue-on-error: true
         run: python scripts/fetch_holidays.py
