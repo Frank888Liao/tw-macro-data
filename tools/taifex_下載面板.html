@@ -22,9 +22,15 @@
 <div class="note">
   <b>用法</b><br>
   ① 先用<b>同一個瀏覽器</b>打開 <a href="https://www.taifex.com.tw/cht/3/pcRatio" target="_blank">期交所 P/C 頁面</a>，等「驗證你是人類」的畫面過去、看到正常頁面。<br>
-  ② 回到這一頁，一個月份按一下，瀏覽器就會下載那個月的 CSV（存到「下載」資料夾）。按過的會變綠色，關掉再開也記得。<br>
+  ② 回到這一頁，一個月份按一下，會開一個新分頁並下載那個月的 CSV（存到「下載」資料夾；新分頁可以直接關掉）。按過的會變綠色，關掉再開也記得。<br>
   ③ <b>請用正常速度按（大約 2～3 秒一個）</b>，不要連點；如果下載到的檔案很小或打不開，代表又跳出驗證，回到步驟 ① 再過一次。<br>
   ④ 全部下載完，把這些 CSV 搬到一個資料夾，和 <code>taifex_整理.py</code> 放在一起，執行 <code>py taifex_整理.py</code>，會產生 <code>taifex_manual.zip</code> → 上傳給 Claude。
+</div>
+
+<div id="status" style="position:sticky;top:0;background:#e3f2fd;border:1px solid #90caf9;padding:10px 14px;border-radius:6px;margin-top:14px;font-size:15px">
+  還沒按任何按鈕。按下後會<b>開一個新分頁</b>：
+  <br>✅ <b>成功</b>：新分頁會是空白或自己關掉，瀏覽器右上角出現<b>下載圖示</b>（按 <code>Ctrl + J</code> 可以看下載清單），多了一個 CSV。
+  <br>❌ <b>被擋</b>：新分頁顯示「確認您是人類」之類的驗證畫面 → 就在那個分頁完成驗證，然後回來<b>再按一次同一顆按鈕</b>。
 </div>
 
 <h2>1. 臺指選擇權 Put/Call 比（2004 起）</h2>
@@ -47,8 +53,7 @@
 <div class="bar" id="prog"></div>
 <button class="big" onclick="if(confirm('清除所有「已下載」標記？'))resetAll()">清除進度標記</button>
 
-<iframe name="dl" style="display:none"></iframe>
-<form id="f" method="post" target="dl" style="display:none"></form>
+<form id="f" method="post" target="_blank" style="display:none"></form>
 
 <script>
 const BASE = "https://www.taifex.com.tw/cht/3/";
@@ -70,7 +75,10 @@ function submit(endpoint, fields) {
 
 function btn(id, label, onClick) {
   const b = document.createElement("button"); b.className = "m" + (done[id] ? " done" : ""); b.textContent = label; b.title = id;
-  b.onclick = () => { onClick(); done[id] = new Date().toISOString(); b.classList.add("done"); save(); };
+  b.onclick = () => {
+    onClick(); done[id] = new Date().toISOString(); b.classList.add("done"); save();
+    document.getElementById("status").innerHTML = `已送出 <b>${label.length > 4 ? id : label}</b>（${new Date().toLocaleTimeString()}）→ 看新分頁：空白或自動關閉＋右上角出現下載＝✅ 成功；出現驗證畫面＝❌ 先驗證再按一次。<br>按 <code>Ctrl + J</code> 可以看已下載的檔案。`;
+  };
   return b;
 }
 
