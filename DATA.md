@@ -35,10 +35,13 @@
 | `data/fut/basis_daily.csv` | 期現貨價差 | 2026-07～今 | 每個交易日 | 期交所（fetch_fut.py） |
 | `data/tick/TX_1m/YYYY-MM-DD.csv` | 台指期 1 分 K | 2026-11-16 起（期交所只留 30 天，每天累積） | 每個交易日 | 期交所（scripts/fetch_tick.py） |
 | `data/macro/latest.json` | 美國與台灣總經（FRED 25 項、國發會景氣燈號與 PMI） | 最新值與近期序列 | 每天 2 次 | FRED、data.gov.tw（scripts/fetch_macro.py） |
+| `data/corp/delisted_twse.csv` | 終止上市公司（date,code,name） | 2001～今，268 家 | 每天 | 證交所（scripts/fetch_corp.py） |
+| `data/corp/exdiv_twse.csv` | 上市除權除息計算結果（還原權息用） | 2003-05～今（回補中） | 每天 | 證交所 TWT49U（fetch_corp.py） |
+| `data/corp/tdcc/YYYY-MM-DD.csv` | 集保戶股權分散表（全市場 15 級距） | **2026-12-31 起每週累積**（官方只留最新一週） | 每週 | 集保結算所開放資料（fetch_corp.py） |
 | `data/holidays.json` | 台股休市日 | 證交所公布的年度日程＋手動 | 每天 | 證交所 OpenAPI（scripts/fetch_holidays.py） |
 | `data/health.json` | **資料品質與時效檢查報告**（每個來源的狀態、新倉閘門） | 最新 | 每天排程跑完後 | core/datahealth.py |
 
-排程在 `.github/workflows/`：`tw-daily.yml`（台北 16:40、22:15、隔天 06:50）、`macro.yml`、`tick.yml` 等。
+排程在 `.github/workflows/`：`tw-daily.yml`（台北 16:40、22:15、隔天 06:50）、`corp.yml`（台北 17:30）、`macro.yml`、`tick.yml` 等。資料庫擴充計畫見 `DATA_PLAN.md`。
 
 ## 3. 欄位說明
 
@@ -83,6 +86,12 @@
 
 ### data/tick/TX_1m/YYYY-MM-DD.csv
 `session,dt,contract,open,high,low,close,volume`：dt＝該分鐘開始時間（台北）；volume＝口數。
+
+### data/corp/exdiv_twse.csv
+`date,code,name,close_before,ref_price,value,kind,limit_up,limit_down,open_ref,ex_div_ref`：除權息日、代號、名稱、除權息前收盤、除權息參考價、權值＋息值、權／息／權息、漲停價、跌停價、開盤競價基準、減除股利參考價。**還原係數＝ref_price ÷ close_before**（把除權息日以前的價格乘上它）。不含減資。
+
+### data/corp/tdcc/YYYY-MM-DD.csv（集保原檔格式）
+`資料日期,證券代號,持股分級,人數,股數,占集保庫存數比例%`：持股分級 1～15 依集保定義（1＝1～999 股 … 15＝1,000,001 股以上），16＝差異數調整、17＝合計。
 
 ### data/health.json
 `checked_at`、`level`（🟢／🟡／🔴）、`sources.{來源}.status`（最新／尚未公布／過期／失敗）＋`why`、`warnings`；`gate.{策略}`＝`new_positions`（能不能開新倉）、`state`、`why`。規則見 core/datahealth.py 開頭說明。
