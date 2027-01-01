@@ -41,10 +41,12 @@ def save_month(y, m, rows):
 
 
 def is_security(code):
-    """股票、ETF、特別股、TDR：4 碼數字、00 開頭的 ETF、4 碼數字＋英文字尾；排除權證（6 碼數字）、ETN 等"""
+    """股票、ETF、特別股、TDR：4 碼數字、00 開頭的 ETF、4 碼數字＋1 個英文字（特別股，如 2881A）。
+    排除：權證（03～08、7 開頭的 6 碼，含 72001P 這種英文字尾的認售／牛熊證）、ETN（02 開頭）。
+    2027-01-01 修正：舊規則把 7xxxxP 權證當成特別股放進來，上櫃檔數虛增到 3,000 多檔。"""
     if len(code) == 4 and code.isdigit(): return True
     if code.startswith("00"): return True
-    return len(code) in (5, 6) and code[:4].isdigit() and not code.isdigit()
+    return len(code) == 5 and code[:4].isdigit() and code[4].isalpha()
 
 
 def tpex_quotes(d):
