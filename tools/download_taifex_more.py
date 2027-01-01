@@ -51,19 +51,36 @@ def dec(b):
     return b.decode("cp950", errors="replace")
 
 
+def log_debug(msg):
+    """失敗細節立刻寫檔（中途按 Ctrl+C 也看得到）"""
+    if len(DEBUG) >= 12: return
+    DEBUG.append(msg)
+    with open("taifex_debug.txt", "a", encoding="utf-8") as f: f.write(msg + "\n" + "-" * 60 + "\n")
+
+
 def post(endpoint, form, tag, referer):
-    for k in range(3):
-        try:
-            r = S.post(BASE + endpoint, data=form, timeout=90, headers={"Referer": BASE + referer})
-            t = dec(r.content)
-            if r.status_code == 200 and not t.lstrip().lower().startswith(("<!doctype", "<html", "<script")) and "," in t:
-                return t
-            if len(DEBUG) < 6: DEBUG.append(f"{tag} {endpoint} {form}\nHTTP {r.status_code}\n{t[:1200]}\n")
-            return None
-        except requests.RequestException as e:
-            if len(DEBUG) < 6: DEBUG.append(f"{tag} 連線錯誤：{e}\n")
-            time.sleep(5 * (k + 1))
+    """依序試：帶 Referer、不帶 Referer（11 月成功的舊程式不帶）"""
+    for hdr in ({"Referer": BASE + referer}, {}):
+        for k in range(2):
+            try:
+                r = S.post(BASE + endpoint, data=form, timeout=90, headers=hdr)
+                t = dec(r.content)
+                if r.status_code == 200 and not t.lstrip().lower().startswith(("<!doctype", "<html", "<script")) and "," in t:
+                    return t
+                log_debug(f"{tag} {endpoint} {form} Referer={'有' if hdr else '無'}\nHTTP {r.status_code}\n{t[:1500]}")
+                break
+            except requests.RequestException as e:
+                log_debug(f"{tag} 連線錯誤：{e}"); time.sleep(5 * (k + 1))
+        time.sleep(SLEEP)
     return None
+
+
+def earliest(probe, lo_year, hi_date):
+    """找最早有資料的年份：先確認最近一個月可以，再逐年往回（每年測 6 月）"""
+    if not probe(hi_date.replace(day=1) - dt.timedelta(days=1)): return None
+    for y in range(lo_year, hi_date.year + 1):
+        if probe(dt.date(y, 6, 30)): return dt.date(y, 1, 1)
+    return dt.date(hi_date.year, 1, 1)
 
 
 def months(a, b):
@@ -81,15 +98,22 @@ def fmt(d): return d.strftime("%Y/%m/%d")
 def get_pcr(today):
     print("\n== 1. 臺指選擇權 Put/Call 比（2004 起）==")
     raw = os.path.join(OUT, "pcr_raw"); os.makedirs(raw, exist_ok=True)
+    def probe(d):
+        a = d.replace(day=1); t = post("pcRatioDown", {"queryStartDate": fmt(a), "queryEndDate": fmt(d)}, f"P/C 測試 {a:%Y-%m}", "pcRatio")
+        time.sleep(SLEEP); return bool(t and len(t.splitlines()) > 2)
+    start = dt.date(2004, 1, 1) if os.listdir(raw) else earliest(probe, 2004, today)
+    if start is None:
+        print("  P/C 下載點現在不能用（連最近一個月都失敗），先跳過。細節在 taifex_debug.txt"); return
+    print(f"  P/C 從 {start:%Y-%m} 開始有資料")
     fail = 0
-    for a, b in months(dt.date(2004, 1, 1), today):
+    for a, b in months(start, today):
         p = os.path.join(raw, f"{a:%Y%m}.csv")
         if os.path.exists(p) and os.path.getsize(p) > 50 and b < today.replace(day=1): continue
         t = post("pcRatioDown", {"queryStartDate": fmt(a), "queryEndDate": fmt(b)}, f"P/C {a:%Y-%m}", "pcRatio")
         time.sleep(SLEEP)
         if not t: fail += 1; print(f"  ! {a:%Y-%m} 失敗");
         else: open(p, "w", encoding="utf-8", newline="").write(t); print(f"  P/C {a:%Y-%m}")
-        if fail >= 3 and not os.listdir(raw): print("  P/C 連續失敗，先跳過"); return
+        if fail >= 6: print("  P/C 連續失敗太多次，先跳過（細節在 taifex_debug.txt）"); break
     header, rows = None, []
     for fn in sorted(os.listdir(raw)):
         rd = csv.reader(open(os.path.join(raw, fn), encoding="utf-8")); h = next(rd, None)
@@ -126,12 +150,22 @@ def keep_rows(text):
 def get_sf(today):
     print("\n== 2. 個股期貨每日行情（2010 起）==")
     folder = os.path.join(OUT, "sf"); os.makedirs(folder, exist_ok=True)
+    last = today.replace(day=1) - dt.timedelta(days=1)
+    probe = None
+    for cid in ("all", "ALL", ""):
+        t = post("futDataDown", {"down_type": "1", "commodity_id": cid, "commodity_id2": "", "queryStartDate": fmt(last.replace(day=1)),
+                                 "queryEndDate": fmt(last)}, f"個股期測試 ({cid or '空白'})", "futDailyMarketView")
+        time.sleep(SLEEP)
+        if t and len(t.splitlines()) > 50: probe = cid; break
+    if probe is None:
+        print("  個股期下載點現在不能用（最近一個月也失敗），先跳過。細節在 taifex_debug.txt"); return
+    print(f"  個股期下載點可用（契約代號「{probe or '空白'}」）")
     fail = ok = 0
     for a, b in months(dt.date(2010, 1, 1), today):
         p = os.path.join(folder, f"{a:%Y%m}.csv.gz")
         if os.path.exists(p) and b < today.replace(day=1): continue
         t = None
-        for cid in ("all", "ALL", ""):                          # 期交所「所有契約」的代號，依序嘗試
+        for cid in (probe,):
             t = post("futDataDown", {"down_type": "1", "commodity_id": cid, "commodity_id2": "",
                                      "queryStartDate": fmt(a), "queryEndDate": fmt(b)}, f"個股期 {a:%Y-%m} ({cid or '空白'})", "futDailyMarketView")
             time.sleep(SLEEP)
@@ -150,14 +184,14 @@ def get_sf(today):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    if os.path.exists("taifex_debug.txt"): os.remove("taifex_debug.txt")
     today = dt.date.today()
     try: S.get(BASE + "futDailyMarketView", timeout=60)   # 先開一次網頁拿 cookie
     except requests.RequestException as e: print("! 連不到期交所：", e)
     get_pcr(today)
     get_sf(today)
     if DEBUG:
-        open("taifex_debug.txt", "w", encoding="utf-8").write("\n".join(DEBUG))
-        print("\n有部分失敗，細節在 taifex_debug.txt（請一起上傳）")
+        print("\n有部分失敗，細節在 taifex_debug.txt（也已放進 zip）")
     with zipfile.ZipFile("taifex_more.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for root, _, files in os.walk(OUT):
             for fn in files:
