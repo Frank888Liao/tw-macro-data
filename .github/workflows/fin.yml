@@ -1,0 +1,41 @@
+name: 財報彙總
+
+on:
+  schedule:
+    - cron: "0 12 * * 1"       # 台北每週一 20:00：更新最近兩季（財報公布期間會有新公司補進來）
+  workflow_dispatch:
+    inputs:
+      args:
+        description: "例如：range 2013 1 2026 3 ／ season 2024 3 ／ latest"
+        default: "latest"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fin-data
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 抓取
+        run: python scripts/fetch_fin.py ${{ github.event.inputs.args || 'latest' }}
+      - name: 存檔
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data/fin
+          if git diff --cached --quiet; then echo "沒有變更"; exit 0; fi
+          git commit -m "fin $(TZ=Asia/Taipei date +%F_%H%M)"
+          for i in 1 2 3 4 5; do
+            if git pull --rebase -X theirs && git push; then exit 0; fi
+            git rebase --abort 2>/dev/null; sleep $((i*15))
+          done
+          exit 1
