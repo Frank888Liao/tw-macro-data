@@ -23,7 +23,7 @@
   <b>用法</b><br>
   ① 先用<b>同一個瀏覽器</b>打開 <a href="https://www.taifex.com.tw/cht/3/pcRatio" target="_blank">期交所 P/C 頁面</a>，等「驗證你是人類」的畫面過去、看到正常頁面。<br>
   ② 回到這一頁，一個月份按一下，會開一個新分頁並下載那個月的 CSV（存到「下載」資料夾；新分頁可以直接關掉）。按過的會變綠色，關掉再開也記得。<br>
-  ③ <b>請用正常速度按（大約 2～3 秒一個）</b>，不要連點；如果下載到的檔案很小或打不開，代表又跳出驗證，回到步驟 ① 再過一次。<br>
+  ③ <b>請用正常速度按（大約 2～3 秒一下）</b>；P/C 約 276 下、期貨行情建議先按 84 下（2020～2026），不要連點；如果下載到的檔案很小或打不開，代表又跳出驗證，回到步驟 ① 再過一次。<br>
   ④ 全部下載完，把這些 CSV 搬到一個資料夾，和 <code>taifex_整理.py</code> 放在一起，執行 <code>py taifex_整理.py</code>，會產生 <code>taifex_manual.zip</code> → 上傳給 Claude。
 </div>
 
@@ -34,8 +34,9 @@
 </div>
 
 <h2>1. 臺指選擇權 Put/Call 比（2004 起）</h2>
-<div class="bar">先試「整年一次」：如果下載到的檔案有整年的資料（約 245 列），就用整年按鈕（23 次）；如果期交所說區間太長或只給一個月，改用下面的每月按鈕。</div>
-<div id="pcY"></div>
+<div class="bar">期交所一次只接受一個月。<b>一直按下面這顆大按鈕</b>就會依序下載 2004-01、2004-02、…（已下載的自動跳過）。也可以點下方個別月份補漏。</div>
+<button class="big" id="nextPc" style="font-size:18px;padding:12px 22px;background:#1976d2;color:#fff;border-color:#1565c0">下一個 P/C 月份 ▶</button>
+<span id="nextPcInfo" style="margin-left:10px"></span>
 <div id="pcM"></div>
 
 <h2>2. 期貨每日交易行情（含個股期，2010 起）</h2>
@@ -46,7 +47,9 @@
   <label><input type="radio" name="cid" value=""> 空白</label>
   ← 先按 <b>2026-12</b> 試一次：打開下載的 CSV，如果裡面有「CDF」「DHF」這類個股期代號就對了；只有 TX 或是錯誤訊息，就換另一個代號再試。
 </div>
-<div class="bar">建議先下載 <b>2020～2026</b>（研究最常用），有空再補更早的年份。每個月的檔案約數 MB。</div>
+<div class="bar">建議先下載 <b>2020～2026</b>（研究最常用），有空再補更早的年份。每個月的檔案約數 MB。大按鈕從 <b>2026-12 往回</b>依序下載。</div>
+<button class="big" id="nextSf" style="font-size:18px;padding:12px 22px;background:#388e3c;color:#fff;border-color:#2e7d32">下一個期貨月份 ▶</button>
+<span id="nextSfInfo" style="margin-left:10px"></span>
 <div id="sf"></div>
 
 <h2>進度</h2>
@@ -92,37 +95,52 @@ function sfMonth(y, m) {
   submit("futDataDown", { down_type: "1", commodity_id: cid, commodity_id2: "", queryStartDate: fmt(new Date(y, m - 1, 1)), queryEndDate: fmt(lastDay(y, m)) });
 }
 
+const BTN = {};
+function reg(id, label, fn) { BTN[id] = { label, fn }; return btn(id, label, fn); }
 function build() {
-  const pcY = document.getElementById("pcY"); pcY.innerHTML = '<div class="yr">整年一次</div>';
-  const g = document.createElement("div"); g.className = "grid";
-  for (let y = 2004; y <= 2026; y++) g.appendChild(btn("pcY" + y, String(y), () => pcYear(y)));
-  pcY.appendChild(g);
-
   const pcM = document.getElementById("pcM"); pcM.innerHTML = "";
-  const det = document.createElement("details"); det.innerHTML = "<summary>每月按鈕（整年不行時才用）</summary>";
   for (let y = 2004; y <= 2026; y++) {
-    const d = document.createElement("div"); d.className = "yr"; d.textContent = y; det.appendChild(d);
+    const d = document.createElement("div"); d.className = "yr"; d.textContent = y; pcM.appendChild(d);
     const gg = document.createElement("div"); gg.className = "grid";
-    for (let m = 1; m <= 12; m++) gg.appendChild(btn(`pc${y}-${m}`, `${m} 月`, () => pcMonth(y, m)));
-    det.appendChild(gg);
+    for (let m = 1; m <= 12; m++) gg.appendChild(reg(`pc${y}-${m}`, `${m} 月`, () => pcMonth(y, m)));
+    pcM.appendChild(gg);
   }
-  pcM.appendChild(det);
-
   const sf = document.getElementById("sf"); sf.innerHTML = "";
   for (let y = 2026; y >= 2010; y--) {
     const d = document.createElement("div"); d.className = "yr"; d.textContent = y; sf.appendChild(d);
     const gg = document.createElement("div"); gg.className = "grid";
-    for (let m = 1; m <= 12; m++) gg.appendChild(btn(`sf${y}-${m}`, `${m} 月`, () => sfMonth(y, m)));
+    for (let m = 1; m <= 12; m++) gg.appendChild(reg(`sf${y}-${m}`, `${m} 月`, () => sfMonth(y, m)));
     sf.appendChild(gg);
   }
-  prog();
+  prog(); nextInfo();
 }
+function order(prefix) {
+  const out = [];
+  if (prefix === "pc") { for (let y = 2004; y <= 2026; y++) for (let m = 1; m <= 12; m++) out.push(`pc${y}-${m}`); }
+  else { for (let y = 2026; y >= 2010; y--) for (let m = 12; m >= 1; m--) out.push(`sf${y}-${m}`); }
+  return out;
+}
+function nextId(prefix) { return order(prefix).find(id => !done[id]); }
+function pressNext(prefix) {
+  const id = nextId(prefix);
+  if (!id) { alert("這一區全部下載完了"); return; }
+  const b = document.querySelector(`button.m[title="${id}"]`); b.click(); nextInfo();
+}
+function nextInfo() {
+  const a = nextId("pc"), b = nextId("sf");
+  document.getElementById("nextPcInfo").textContent = a ? "下一個：" + a.slice(2) : "P/C 全部完成 ✅";
+  document.getElementById("nextSfInfo").textContent = b ? "下一個：" + b.slice(2) : "期貨行情全部完成 ✅";
+}
+document.getElementById("nextPc").onclick = () => pressNext("pc");
+document.getElementById("nextSf").onclick = () => pressNext("sf");
 function prog() {
   const n = k => Object.keys(done).filter(x => x.startsWith(k)).length;
   document.getElementById("prog").textContent =
-    `P/C 整年 ${n("pcY")}/23、P/C 每月 ${n("pc2") + n("pc1")}/276、期貨行情 ${n("sf")}/204`;
+    `P/C ${n("pc2")}/276 個月、期貨行情 ${n("sf")}/204 個月`;
 }
 function resetAll() { done = {}; save(); build(); }
+function clearYearly() { for (const k of Object.keys(done)) if (k.startsWith("pcY")) delete done[k]; save(); }
+clearYearly();
 build();
 </script>
 </body>
