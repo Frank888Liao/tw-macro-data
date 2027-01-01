@@ -43,7 +43,7 @@
 | C4 | 預備金三模式、每次補回留紀錄；交易帳戶與總資產回撤分開 | ✅ | test_reserve_modes、test_two_drawdowns_are_separate |
 | C5 | 舊副本（txbt.run_f）和核心在歷史與 1,000 條壓力路徑上相同 | ✅ | research/v1/compare_copies.py、stress_core.py（需完整資料，非自動測試） |
 | C6 | 正式程式改用核心：txbt 引擎開關 V1_ENGINE＝old／core／both；v1_hist、stress 在 both 模式輸出新舊比對報告 | 🟡 | test_engine_switch.py（3 個）；真實資料 8 種組合逐日相同。lab.js（網頁實驗室）仍是獨立 JS 副本 |
-| C7 | 已知差異：斷頭時舊版 run_f／lab.js 扣手續費與稅，正式每日紙上與核心不扣 | ⬜ 待決定 | test_both_mode_records_known_liquidation_difference |
+| C7 | 斷頭成本統一（帳務 1.0.1，使用者核准）：四份副本都扣手續費＋期交稅、權益不壓到 0 | ✅ | test_liquidation_cost_unified_and_ruin_difference_recorded、test_intraday_crash_liquidation；Project 正式檔待第五輪後同步 |
 
 ## D. 資料品質
 
