@@ -13,7 +13,7 @@ import fut, v1r as V, v1acct as A, strategy as S
 
 def load_pcr():
     p = {}
-    f = os.environ.get("V1_PCR")
+    f = os.environ.get("V1_PCR") or os.path.join(ROOT, "data", "fut", "pcr_daily.csv")   # 2027-01-01 起 repo 內建（2025-03 起）
     if f and os.path.exists(f):
         for r in csv.DictReader(open(f, encoding="utf-8")):
             p[r["date"]] = float(r["pcr_oi"])
