@@ -97,7 +97,7 @@ def fmt(a):
     return f"{a['cagr']*100:6.1f}%／{a['mdd']*100:4.0f}%"
 
 def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None, fee_side=0.0015, max_expo=1.0, prio=None, start_pos=None, start_cash=None, cap_pct=None,
-             margin_rate=0.135, max_margin_use=None, stress_drop=None, max_stress_loss=None):
+             margin_rate=0.135, max_margin_use=None, stress_drop=None, max_stress_loss=None, log_trades=False):
     """整數口版：W 的正權重＝想持有的標的（等權 1/n）；一口名目 ≤ stretch×(權益×w) 才買，口數四捨五入、至少 1 口；
     合約：有小型個股期的用 100 股，否則 2000 股（用當時價格，所以早年偏樂觀）
     2027-01-01 第三輪（GPT P0-02）：取整後再做一次合併檢查——全部持倉名目 ≤ max_expo × 權益（預設 1.0＝不自動加槓桿）。
@@ -119,7 +119,7 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
     i0 = dates.index(next(d for d in dates if d >= d0)); i1 = max(i for i, d in enumerate(dates) if d <= d1) if d1 else len(dates) - 1
     lotsz = np.array([100 if c in mini else 2000 for c in codes])
     cash = cap; pos = np.zeros(len(codes)); eqs = []; held_days = 0; want_days = 0; rej = cut = 0; mx = 0.0
-    b_halt = b_lim = cap_zero = 0; eqc = []
+    b_halt = b_lim = cap_zero = 0; eqc = []; trades = []; opn = {}
     lims = {'名目曝險': max_expo}
     if max_margin_use is not None: lims['保證金使用'] = max_margin_use / margin_rate
     if max_stress_loss is not None and stress_drop: lims['壓力損失'] = max_stress_loss / stress_drop
@@ -181,6 +181,16 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
             new[j] = q * lotsz[j]; bought += q * nom
         want_days += (tgt > 0).sum(); held_days += ((new > 0) & (tgt > 0)).sum()
         d = new - pos; tpx = np.where(d != 0, np.nan_to_num(tp), 0.0)
+        if log_trades:                                          # 逐筆交易（進場到全部出場＝一筆；分批出場合併）
+            for j in np.where(d != 0)[0]:
+                amt = abs(d[j]) * tpx[j]; fee = amt * fee_side
+                if pos[j] == 0:
+                    opn[j] = dict(code=codes[j], entry=dates[i + 1], px_in=float(tpx[j]), shares=float(new[j]), cost=amt + fee, proceeds=0.0)
+                elif j in opn:
+                    opn[j]['proceeds'] += amt - fee
+                    if new[j] == 0:
+                        t = opn.pop(j); t.update(exit=dates[i + 1], px_out=float(tpx[j]), pnl=t['proceeds'] - t['cost'],
+                                                 ret=t['proceeds'] / t['cost'] - 1); trades.append(t)
         cash -= np.sum(d * tpx) + np.sum(np.abs(d) * tpx) * fee_side; pos = new
         eq_after = cash + np.nansum(pos * px)
         if eq_after > 0: mx = max(mx, np.nansum(pos * px) / eq_after)
@@ -193,4 +203,4 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
     return dict(cagr=cagr, mdd=mdd, eq=eq, ds=ds, fill=held_days / max(want_days, 1), reject=rej, cut=cut, max_expo_seen=round(float(mx), 4),
                 pos=pos, cash=cash, lotsz=lotsz, cap_limited=(cap_fill if cap_pct else 0), cap_slow_exit=(cap_drop if cap_pct else 0),
                 blocked_halt=b_halt, blocked_limit=b_lim, cap_zero=cap_zero, limit_by=limit_by, eff_expo=round(float(max_expo), 4),
-                eq_close=np.array(eqc), nominal=float(np.nansum(pos * np.nan_to_num(Cf[i1]))))
+                eq_close=np.array(eqc), trades=trades, open_trades=list(opn.values()), nominal=float(np.nansum(pos * np.nan_to_num(Cf[i1]))))
