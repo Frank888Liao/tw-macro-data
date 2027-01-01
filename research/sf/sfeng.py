@@ -96,7 +96,7 @@ def both(S, W, lev=1.0):
 def fmt(a):
     return f"{a['cagr']*100:6.1f}%／{a['mdd']*100:4.0f}%"
 
-def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None, fee_side=0.0015, max_expo=1.0, prio=None):
+def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None, fee_side=0.0015, max_expo=1.0, prio=None, start_pos=None, start_cash=None, cap_pct=None):
     """整數口版：W 的正權重＝想持有的標的（等權 1/n）；一口名目 ≤ stretch×(權益×w) 才買，口數四捨五入、至少 1 口；
     合約：有小型個股期的用 100 股，否則 2000 股（用當時價格，所以早年偏樂觀）
     2027-01-01 第三輪（GPT P0-02）：取整後再做一次合併檢查——全部持倉名目 ≤ max_expo × 權益（預設 1.0＝不自動加槓桿）。
@@ -108,6 +108,15 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
     i0 = dates.index(next(d for d in dates if d >= d0)); i1 = max(i for i, d in enumerate(dates) if d <= d1) if d1 else len(dates) - 1
     lotsz = np.array([100 if c in mini else 2000 for c in codes])
     cash = cap; pos = np.zeros(len(codes)); eqs = []; held_days = 0; want_days = 0; rej = cut = 0; mx = 0.0
+    if cap_pct:                        # 成交容量（2027-01-01）：每檔每天最多成交「前 20 天現股成交量中位數 × cap_pct」股
+        if 'Vmed20' not in S:          # 只用到第 i 天收盤為止的資料（第 i+1 天開盤成交），不偷看未來
+            from numpy.lib.stride_tricks import sliding_window_view
+            V = S['V'].astype(float); med = np.full_like(V, np.nan)
+            med[19:] = np.nanmedian(sliding_window_view(V, 20, axis=0), axis=-1)
+            S['Vmed20'] = med
+        VMED = S['Vmed20']; cap_fill = cap_drop = 0
+    if start_pos is not None:          # 接續上一段（資金模式 D 每月再平衡用）：帶著持倉與現金開始
+        pos = np.array(start_pos, float); cash = float(start_cash)
     for i in range(i0, i1):
         px = Of[i + 1]   # 第 i+1 天開盤成交
         eq = cash + np.nansum(pos * px)
@@ -117,12 +126,22 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
         cand = np.where(tgt > 0)[0]
         for j in cand:                                         # 已持有就不調整（減少週轉），先佔額度
             if pos[j] > 0: new[j] = pos[j]
+        if cap_pct:                                            # 要賣的部位：每天最多賣容量上限（至少 1 口），賣不完隔天繼續賣
+            for j in np.where((pos > 0) & (tgt <= 0))[0]:
+                lim = VMED[i, j] * cap_pct if np.isfinite(VMED[i, j]) else 0
+                sell = max(int(lim // lotsz[j]), 1) * lotsz[j]
+                if sell < pos[j]: new[j] = pos[j] - sell; cap_drop += 1
         room = max_expo * eq - np.nansum(new * px)
         key = lambda j: (-(prio[i, j] if prio is not None and np.isfinite(prio[i, j]) else 0.0), codes[j])
         for j in sorted((j for j in cand if pos[j] == 0 and not np.isnan(px[j])), key=key):
             nom = px[j] * lotsz[j]; budget = eq * tgt[j]
             if nom > stretch * budget: continue                # 一口超過分配額 1.5 倍：買不起
             q = max(1, round(budget / nom))
+            if cap_pct:                                        # 進場口數不超過容量上限；一口都不行就買不到
+                lim = VMED[i, j] * cap_pct if np.isfinite(VMED[i, j]) else 0
+                qc = int(lim // lotsz[j])
+                if qc < 1: cap_fill += 1; continue
+                if q > qc: q = qc; cap_fill += 1
             fit = int(max(room, 0) // nom)
             if fit < 1: rej += 1; continue                     # 合併曝險放不下一口：放棄
             if q > fit: q = fit; cut += 1
@@ -135,4 +154,5 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
     ds = [dates[i0]] + dates[i0 + 1:i1 + 1]
     cagr = (eq[-1] / cap) ** (1 / yrs) - 1 if eq[-1] > 0 else -1
     mdd = (eq / np.maximum.accumulate(eq) - 1).min()
-    return dict(cagr=cagr, mdd=mdd, eq=eq, ds=ds, fill=held_days / max(want_days, 1), reject=rej, cut=cut, max_expo_seen=round(float(mx), 4))
+    return dict(cagr=cagr, mdd=mdd, eq=eq, ds=ds, fill=held_days / max(want_days, 1), reject=rej, cut=cut, max_expo_seen=round(float(mx), 4),
+                pos=pos, cash=cash, lotsz=lotsz, cap_limited=(cap_fill if cap_pct else 0), cap_slow_exit=(cap_drop if cap_pct else 0))

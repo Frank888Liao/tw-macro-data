@@ -258,3 +258,24 @@ def test_gpt3_lots_order_independent():
     S2 = dict(S); S2.update(O=S['O'][:, ::-1], C=S['C'][:, ::-1], Cf=S['Cf'][:, ::-1], codes=S['codes'][::-1])
     b = E.run_lots(S2, W[:, ::-1], cap=200_000, d0=S['dates'][0], mini=set(), prio=prio[:, ::-1])
     assert list(a['eq']) == list(b['eq'])
+
+
+def test_capacity_limit_partial_and_no_fill():
+    """成交容量：前 20 天成交量中位數 1 萬股 × 1% = 100 股 → 一般合約 2000 股買不到；小型 100 股買得到 1 口"""
+    T = 30
+    S = mk([50.0] * T); S['V'] = np.full((T, 1), 10_000.0)
+    W = np.zeros((T, 1)); W[22:26, 0] = 1
+    r = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini=set(), cap_pct=0.01)
+    assert r['eq'][-1] == 200_000 and r['cap_limited'] >= 1          # 一般合約：買不到
+    r2 = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini={'X'}, cap_pct=0.01)
+    assert r2['cap_limited'] >= 1 and r2['eq'][-1] < 200_000          # 小型合約：只買到 1 口（付了手續費）
+
+
+def test_capacity_slow_exit():
+    """進場時成交量 10 萬股（1% → 1000 股＝10 口小型），之後萎縮到 1 萬股（1% → 100 股＝1 口）→ 10 口要分多天賣"""
+    T = 60
+    S = mk([50.0] * T); V = np.full((T, 1), 100_000.0); V[23:] = 10_000.0; S['V'] = V
+    W = np.zeros((T, 1)); W[22:45, 0] = 1                              # 第 22 天收盤買，第 45 天收盤決定賣
+    r = E.run_lots(S, W, cap=200_000, d0=S['dates'][0], mini={'X'}, cap_pct=0.01)
+    assert r['cap_slow_exit'] >= 5                                      # 每天只賣 1 口，要賣很多天
+    assert r['pos'][0] == 0                                             # 最後還是賣完
