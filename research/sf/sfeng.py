@@ -7,7 +7,7 @@ import os, csv, numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 D = os.environ.get('SF_DATA', os.path.join(HERE, '..', '..', 'data', 'tw'))
 COST = 0.0015
-P1 = ('2016-01-04', '2020-12-31'); P2 = ('2021-01-01', '2026-12-31')
+P1 = ('2016-01-04', '2020-12-31'); P2 = ('2021-01-01', '2024-12-31')
 
 def load(universe=None):
     universe = universe or os.path.join(HERE, 'lab_universe.csv')
@@ -70,20 +70,22 @@ def run(S, W, lev=1.0, d0=None, d1=None):
     dates = S['dates']; R = S['R']; T = len(dates)
     i0 = dates.index(next(d for d in dates if d >= d0)) if d0 else 0
     i1 = max(i for i, d in enumerate(dates) if d <= d1) if d1 else T - 1
-    eq = [1.0]; w = np.zeros(W.shape[1]); expo = []; turn = 0
-    for i in range(i0, i1):
-        tgt = np.nan_to_num(W[i]) * lev
-        c = np.abs(tgt - w).sum() * COST; turn += np.abs(tgt - w).sum()
-        w = tgt
-        g = (w * R[i + 1]).sum() - c
-        eq.append(eq[-1] * (1 + g)); expo.append(np.abs(w).sum())
-        # 權重隨價格漂移
-        tot = 1 + (w * R[i + 1]).sum()
-        if tot > 0: w = w * (1 + R[i + 1]) / tot
-    eq = np.array(eq); yrs = (i1 - i0) / 245
+    # 2027-01-01 修正（GPT 審查）：eq[k] ＝「第 t 天開盤、成交扣費後」的資產，日期標 dates[t]，t = i0+1 … i1。
+    # 舊版把 t 天開盤到 t+1 天開盤的報酬標在 t−1 天，跨年時 12/31 會算進隔年第一天的漲跌。
+    i1 = min(i1, T - 1)
+    v = 1.0; w = np.zeros(W.shape[1]); expo = []; turn = 0; eq = []; ds = []
+    for t in range(i0 + 1, i1 + 1):
+        if t > i0 + 1:                       # 先結算昨天開盤到今天開盤
+            g = (w * R[t - 1]).sum(); v *= 1 + g
+            tot = 1 + g
+            if tot > 0: w = w * (1 + R[t - 1]) / tot   # 權重隨價格漂移
+        tgt = np.nan_to_num(W[t - 1]) * lev   # 昨天收盤決定、今天開盤成交
+        d = np.abs(tgt - w).sum(); turn += d; v *= 1 - d * COST
+        w = tgt; eq.append(v); ds.append(dates[t]); expo.append(np.abs(w).sum())
+    eq = np.array([1.0] + eq); ds = [dates[i0]] + ds; yrs = max(len(eq) - 1, 1) / 245
     cagr = eq[-1] ** (1 / yrs) - 1 if eq[-1] > 0 else -1
     pk = np.maximum.accumulate(eq); mdd = (eq / pk - 1).min()
-    return dict(cagr=cagr, mdd=mdd, eq=eq, expo=float(np.mean(expo)) if expo else 0, turn=turn / yrs)
+    return dict(cagr=cagr, mdd=mdd, eq=eq, ds=ds, expo=float(np.mean(expo)) if expo else 0, turn=turn / yrs)
 
 def both(S, W, lev=1.0):
     a = run(S, W, lev, *P1); b = run(S, W, lev, *P2)
@@ -113,7 +115,8 @@ def run_lots(S, W, cap=200000, d0='2021-01-04', d1=None, stretch=1.5, mini=None,
         want_days += (tgt > 0).sum(); held_days += ((new > 0) & (tgt > 0)).sum()
         tr = np.nansum(np.abs(new - pos) * px); cash -= np.nansum((new - pos) * px) + tr * fee_side; pos = new
         eqs.append(cash + np.nansum(pos * np.nan_to_num(Of[i + 1])))
-    eq = np.array([cap] + eqs); yrs = (i1 - i0) / 245
+    eq = np.array([cap] + eqs); yrs = (i1 - i0) / 245   # eq[k]＝第 i0+k 天開盤成交後（k≥1）
+    ds = [dates[i0]] + dates[i0 + 1:i1 + 1]
     cagr = (eq[-1] / cap) ** (1 / yrs) - 1 if eq[-1] > 0 else -1
     mdd = (eq / np.maximum.accumulate(eq) - 1).min()
-    return dict(cagr=cagr, mdd=mdd, eq=eq, fill=held_days / max(want_days, 1))
+    return dict(cagr=cagr, mdd=mdd, eq=eq, ds=ds, fill=held_days / max(want_days, 1))

@@ -18,7 +18,7 @@ def trades(W):
     return sorted(out)
 def slip(W, s):
     old = E.COST; E.COST = old + s; r = E.run(S, W, 1.0, '2016-01-04', None); E.COST = old
-    d2 = ds[i0:][:len(r['eq'])]; return SW.metrics(r['eq'], d2)
+    return SW.metrics(r['eq'], r['ds'])
 f = lambda m: ' | '.join(f"{k} {v[0]*100:5.1f}%／{v[1]*100:4.0f}%" for k, v in m.items())
 cfgs = {'漲停2天 2檔 回落15% 停損12% 依120日漲幅': dict(fam='event', sig='limitup_2', rk='mom120', ex='tr15', stop=0.12, tp=0, n=2, mkt='none', topk=150, wt='eq'),
         '漲停2天 3檔 回落15% 依120日漲幅': dict(fam='event', sig='limitup_2', rk='mom120', ex='tr15', stop=0, tp=0, n=3, mkt='none', topk=150, wt='eq'),

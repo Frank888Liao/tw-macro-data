@@ -14,7 +14,8 @@ def metrics(eq, dates):
     for k, (a, b) in PER.items():
         idx = [i for i, d in enumerate(dates) if a <= d <= b]
         if len(idx) < 30: continue
-        e = eq[idx[0]:idx[-1] + 1]; yrs = (len(e) - 1) / 245
+        # 以「期間開始前最後一個估值點」當起點，期間與期間之間不漏、不重疊
+        e = eq[max(idx[0] - 1, 0):idx[-1] + 1]; yrs = (len(e) - 1) / 245
         cagr = (e[-1] / e[0]) ** (1 / yrs) - 1 if e[-1] > 0 and e[0] > 0 else -1
         mdd = float((e / np.maximum.accumulate(e) - 1).min())
         out[k] = [round(float(cagr), 4), round(mdd, 4)]
@@ -31,7 +32,7 @@ def one(c):
         use(c.get('topk', 100))
         W = SP.build(c)
         r = E.run(S, W, 1.0, '2016-01-04', None)
-        ds = S['dates'][S['dates'].index('2016-01-04'):][:len(r['eq'])]
+        ds = r['ds']
         m = metrics(r['eq'], ds)
         return dict(cfg=c, m=m, expo=round(r['expo'], 3), turn=round(r['turn'], 1), sec=round(time.time() - t, 2))
     except Exception as e:
@@ -54,7 +55,7 @@ if __name__ == '__main__':
     if shard == 0:
         import strat as St
         r = E.run(S, St.ew(S), 1.0, '2016-01-04', None)
-        ds = S['dates'][S['dates'].index('2016-01-04'):][:len(r['eq'])]
+        ds = r['ds']
         json.dump({'ew': metrics(r['eq'], ds)}, open(os.path.join(outdir, 'bench.json'), 'w'))
     t0 = time.time(); n = 0
     with Pool(os.cpu_count() or 2, initializer=init) as P, open(os.path.join(outdir, f'shard_{shard:02d}.jsonl'), 'w') as f:

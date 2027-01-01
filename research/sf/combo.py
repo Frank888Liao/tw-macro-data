@@ -17,7 +17,7 @@ C = {
 }
 W = {k: SP.build(c) for k, c in C.items()}
 def ev(Wm, lev=1.0):
-    r = E.run(S, Wm, lev, '2016-01-04', None); m = SW.metrics(r['eq'], ds[i0:][:len(r['eq'])]); return m, r
+    r = E.run(S, Wm, lev, '2016-01-04', None); m = SW.metrics(r['eq'], r['ds']); return m, r
 f = lambda m: ' | '.join(f"{k} {v[0]*100:5.1f}%／{v[1]*100:4.0f}%" for k, v in m.items())
 rets = {}
 print('單一策略（1 倍）')

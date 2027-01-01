@@ -84,7 +84,7 @@ def per_metrics(S, W, cost=None):
     old = E.COST
     if cost: E.COST = cost
     r = E.run(S, W, 1.0, '2016-01-04', None); E.COST = old
-    ds = S['dates'][S['dates'].index('2016-01-04'):][:len(r['eq'])]
+    ds = r['ds']
     return SW.metrics(r['eq'], ds), r
 def stage2_one(r):
     c = r['cfg']; S0 = SSK[c.get('topk', 100)]; out = {}

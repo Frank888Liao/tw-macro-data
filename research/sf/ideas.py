@@ -149,7 +149,7 @@ def event(c):
             idx = np.array([j for j in idx if j not in held], int)
             if len(idx):
                 s = np.nan_to_num(sc[i, idx], nan=-1e9)
-                for j in idx[np.argsort(-s)][:n - len(held)]: held[int(j)] = [i, Cf[i, j], Cf[i, j]]
+                for j in idx[np.argsort(-s)][:n - len(held)]: p = SP.fill(i, j); held[int(j)] = [i, p, p]   # 高點＝成交價起算、之後每天收盤取大
         for j in held: W[i, j] = 1.0 / n
     return W
 

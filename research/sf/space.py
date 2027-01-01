@@ -3,13 +3,20 @@
 import numpy as np, datetime as dt, itertools
 import sfeng as E
 
-_S = None; _cache = {}
+_S = None; _cache = {}; USE_FILL = True
 def init(S):
     global _S; _S = S; _cache.clear()
 
 def C(key, fn):
     if key not in _cache: _cache[key] = fn()
     return _cache[key]
+
+def fill(i, j):
+    """第 i 天收盤的訊號，實際成交價＝第 i+1 天開盤（2027-01-01 修正：停損、停利、高點回落都從成交價起算，不是訊號日收盤）。
+    只在第 i+1 天以後的判斷才會用到，不會偷看未來。"""
+    if not USE_FILL: return _S['Cf'][i, j]          # 只給拆解對照用
+    O = C('Off', lambda: E.ffill(_S['O']))
+    return O[i + 1, j] if i + 1 < len(O) and O[i + 1, j] > 0 else _S['Cf'][i, j]
 
 def sma(n): return C(('sma', n), lambda: E.sma(_S['Cf'], n))
 def vsma(n): return C(('vsma', n), lambda: E.sma(np.nan_to_num(_S['V']), n))
@@ -130,7 +137,7 @@ def rot(c):
                 ok = _S['E'][i] & ~np.isnan(sc[i])
                 if mf is not None: ok &= Cf[i] > mf[i]
                 idx = np.where(ok)[0]; top = pick(idx[np.argsort(-sc[i, idx])], n, cap)
-                for j in top: cur[j] = 1.0 / n; ent[j] = Cf[i, j]
+                for j in top: cur[j] = 1.0 / n; ent[j] = fill(i, j)
         elif c['mkt'] != 'none' and not on[i]: cur = np.zeros(N); ent = {}   # 大盤轉弱就出場，不等換股日
         elif stop and ent:
             for j in list(ent):
@@ -150,7 +157,7 @@ def trend(c):
             ok = np.where(_S['E'][i] & (Cf[i] > mi) & ~np.isnan(sc[i]))[0]
             ok = np.array([j for j in ok if j not in held], int)
             if len(ok):
-                for j in pick(ok[np.argsort(-sc[i, ok])], n, cap, list(held)): held[j] = Cf[i, j]
+                for j in pick(ok[np.argsort(-sc[i, ok])], n, cap, list(held)): held[j] = fill(i, j)
         for j in held: W[i, j] = 1.0 / n
     return W
 
@@ -165,7 +172,7 @@ def brk(c):
             ok = np.where(_S['E'][i] & (Cf[i] > prevmax) & (V[i] > c['vm'] * va[i - 1]))[0]
             for j in ok[np.argsort(-(V[i, ok] / np.maximum(va[i - 1, ok], 1)))]:
                 if len(held) >= n: break
-                if int(j) not in held: held[int(j)] = Cf[i, j]
+                if int(j) not in held: held[int(j)] = fill(i, j)
         for j in held: W[i, j] = 1.0 / n
     return W
 
@@ -208,9 +215,29 @@ def nolock(W):
             while k < T and W[k, j] > 0: W[k, j] = 0; k += 1
     return W
 
+def nosell(W):
+    """賣不掉的單（2027-01-01 新增）：該賣的那天（隔天）整天鎖跌停（最高＝最低、≤ 前收 91.5%）或停牌沒開盤 → 繼續抱著，
+    隔天再試，直到賣得掉。進場那天停牌也買不到，整筆放棄。"""
+    O, H, L, Cr = _S['O'], _S['H'], _S['L'], _S['C']; Cf = _S['Cf']; T, N = W.shape
+    prev = np.vstack([np.zeros((1, N)), W[:-1]])
+    for i, j in np.argwhere((W > 0) & (prev == 0)):     # 進場日停牌
+        if i + 1 < T and np.isnan(O[i + 1, j]):
+            k = i
+            while k < T and W[k, j] > 0: W[k, j] = 0; k += 1
+    for j in range(N):
+        i = 1
+        while i < T - 1:
+            if W[i - 1, j] > 0 and W[i, j] == 0:        # 第 i 天收盤決定出場 → 第 i+1 天開盤賣
+                t = i + 1
+                locked = np.isnan(O[t, j]) or (H[t, j] == L[t, j] and H[t, j] <= Cf[i, j] * 0.915)
+                if locked: W[i, j] = W[i - 1, j]          # 賣不掉，多抱一天
+            i += 1
+    return W
+
 def build(c):
     W = FAM[c['fam']](c)
     if c.get('fill', 'skip') == 'skip': W = nolock(W)
+    if c.get('nosell', 1): W = nosell(W)
     return reweight(W, c.get('wt', 'eq'))
 
 def grid():
@@ -311,7 +338,7 @@ def rev(c):
                 if c['nh']: ok &= h12[i] == 1
                 if mf is not None: ok &= Cf[i] > mf[i]
                 idx = np.where(ok)[0]
-                for j in pick(idx[np.argsort(-met[i, idx])], n, cap): cur[j] = 1.0 / n; ent[j] = Cf[i, j]
+                for j in pick(idx[np.argsort(-met[i, idx])], n, cap): cur[j] = 1.0 / n; ent[j] = fill(i, j)
         elif c['mkt'] != 'none' and not on[i]: cur = np.zeros(N); ent = {}
         elif stop and ent:
             for j in list(ent):
