@@ -20,10 +20,13 @@ FRED_IDS = ["DFEDTARU", "DFEDTARL", "DFF", "DGS10", "DGS2", "DGS3MO", "T10Y2Y", 
             "PPIFIS", "PAYEMS", "UNRATE", "ICSA", "RSAFS", "A191RL1Q225SBEA", "SP500", "NASDAQCOM", "DJIA", "GOLDAMGBD228NLBM"]
 
 
-def http(u, timeout=45, tries=2):
+UA_FRED = {"User-Agent": "Mozilla/5.0 (tw-market-data; macro fetch)"}   # 和 fetch_macro.py 相同；假裝 Chrome 時 FRED 會一直逾時（2027-01-01 實測）
+
+
+def http(u, timeout=45, tries=2, headers=None):
     err = None
     for k in range(tries):
-        try: return urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=timeout).read()
+        try: return urllib.request.urlopen(urllib.request.Request(u, headers=headers or UA), timeout=timeout).read()
         except Exception as e: err = e; time.sleep(5 * (k + 1))                    # noqa
     raise RuntimeError(f"{u}：{err}")
 
@@ -103,13 +106,13 @@ def fred():
         for y0 in range(1950, this_year + 1, 10):
             u = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={y0}-01-01&coed={min(y0 + 9, this_year)}-12-31"
             try:
-                t = http(u, timeout=60).decode("utf-8-sig").strip().splitlines()
+                t = http(u, timeout=60, headers=UA_FRED).decode("utf-8-sig").strip().splitlines()
                 head = head or t[0]
                 for line in t[1:]:
                     d, _, v = line.partition(",")
                     if v not in ("", "."): rows[d] = v
             except Exception as e:                                            # noqa
-                bad += 1; print(f"  ! {sid} {y0}s：{str(e)[:80]}")
+                bad += 1; print(f"  ! {sid} {y0}s：{type(e).__name__} {str(e)[-60:]}")
             time.sleep(0.5)
         if rows and bad == 0:
             with open(os.path.join(out, f"{sid}.csv"), "w", encoding="utf-8") as f:
