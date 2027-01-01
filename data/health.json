@@ -1,5 +1,5 @@
 {
- "checked_at": "2027-01-01 12:18",
+ "checked_at": "2027-01-01 12:22",
  "level": "🟡",
  "sources": {
   "加權指數": {
@@ -146,5 +146,5 @@
   }
  },
  "hint": null,
- "holidays_known": 1
+ "holidays_known": 26
 }
