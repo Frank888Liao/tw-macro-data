@@ -1,5 +1,5 @@
 {
- "checked_at": "2027-01-02 05:23",
+ "checked_at": "2027-01-02 23:50",
  "level": "🟡",
  "sources": {
   "加權指數": {
@@ -91,9 +91,9 @@
    "path": "data/macro/latest.json",
    "critical_for": [],
    "warnings": [],
-   "last": "2027-01-02 01:38",
+   "last": "2027-01-02 11:37",
    "status": "最新",
-   "why": "4 小時前更新（上限 36 小時）"
+   "why": "12 小時前更新（上限 36 小時）"
   }
  },
  "gate": {
