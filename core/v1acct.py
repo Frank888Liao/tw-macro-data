@@ -15,6 +15,9 @@
   refill  ＝有限補回（預設，和正式每日紙上交易相同）：交易帳戶不夠開一口且空手時，從預備金補到 2 口保證金
   locked  ＝永久鎖定：移入預備金後不再拿回交易
   compound＝全額複投：不鎖利，所有資金持續參與複利
+  invest  ＝（研究用，2027-01-03）鎖利與補回同 refill，但預備金不放現金、改買不加槓桿的大盤 ETF：
+            每天跟著期貨收盤漲跌（代理 0050，期貨已隱含股利與利息），扣 ETF 管理費 0.43%／年；
+            移入預備金時扣買進手續費 0.1425%，補回時扣賣出手續費 0.1425%＋證交稅 0.1%
 每一次補回都記一筆「預備金補回」事件。回撤分成交易帳戶回撤（dd）與總資產回撤（dd_total）。
 差別只在輸入的「行情」：每天一筆 bar，由呼叫端決定是哪一種（行情類別寫進結果，畫面要顯示）：
   PROXY_TX  ＝大台 TX 近月真實價格，以每點 10 元模擬微台（代理行情）
@@ -53,7 +56,8 @@ def run(bars, cap=200_000, kind="PROXY_TX", imr=IM_RATIO, fee=FEE, tax=TAX, slip
          L（前一交易日收盤決定的目標槓桿）、why（原因代碼，可省略）
        回傳 dict：kind、trades、equity（[日期, 總資產, 收盤口數, 收盤價]）、now、stopped"""
     assert kind in KINDS, kind
-    assert reserve_mode in ("refill", "locked", "compound"), reserve_mode
+    assert reserve_mode in ("refill", "locked", "compound", "invest"), reserve_mode
+    R_FEE, R_TAX, R_MGMT = 0.001425, 0.001, 0.0043 / 245
     if check: check_bars(bars, hl=(kind != "EST_INDEX"))   # 估算行情的高低是推估、收盤是真實期貨，可能對不上
     if reserve_mode == "compound": lock = 0.0
     imr_of = imr if callable(imr) else (lambda d, _v=imr: _v)     # 保證金比例可依日期變動（模擬期交所調高保證金）
@@ -67,12 +71,15 @@ def run(bars, cap=200_000, kind="PROXY_TX", imr=IM_RATIO, fee=FEE, tax=TAX, slip
         if b.get("roll") and n:
             E -= n * 2 * (fee + slip * PV + pc * PV * tax)
         E += n * PV * (fo - pc)
+        if reserve_mode == "invest" and R > 0:   # 預備金（大盤 ETF）隔夜漲跌
+            R *= fo / pc
         if lock and E >= 2 * base:
-            mv = (E - base) * lock; E -= mv; R += mv; base = E; peak = E
+            mv = (E - base) * lock; E -= mv; R += mv * (1 - R_FEE if reserve_mode == "invest" else 1); base = E; peak = E
             trades.append({"date": dt, "act": "獲利保留", "lots": n, "px": None, "note": f"移 {mv:,.0f} 元到預備金"})
         mr = imr_of(dt); im = fo * PV * mr
-        if E < im and n == 0 and R > 0 and reserve_mode == "refill":
-            mv = min(R, 2 * im - E); E += mv; R -= mv; base = E; peak = E
+        if E < im and n == 0 and R > 0 and reserve_mode in ("refill", "invest"):
+            mv = min(R, 2 * im - E); R -= mv
+            E += mv * (1 - R_FEE - R_TAX if reserve_mode == "invest" else 1); base = E; peak = E
             trades.append({"date": dt, "act": "預備金補回", "lots": 0, "px": None, "note": f"從預備金移回 {mv:,.0f} 元"})
         L = b["L"]
         want = min(int(L * E / (fo * PV) + 0.5), int(max(E, 0) // im))
@@ -89,6 +96,8 @@ def run(bars, cap=200_000, kind="PROXY_TX", imr=IM_RATIO, fee=FEE, tax=TAX, slip
             n = 0
         else:
             E += n * PV * (fc - fo)
+        if reserve_mode == "invest" and R > 0:   # 預備金（大盤 ETF）盤中漲跌、管理費
+            R *= (fc / fo) * (1 - R_MGMT)
         cut = 0
         while n and E < risk_cut * n * fc * PV * mr:
             E -= fee + fc * PV * tax + slip * PV; n -= 1; cut += 1

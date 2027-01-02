@@ -213,3 +213,19 @@ def test_fees_and_scale():
     assert hi["now"]["equity"] < lo["now"]["equity"]
     big = A.run(bars, cap=2_000_000, kind="PROXY_TX")
     assert big["now"]["lots"] == 10 * lo["now"]["lots"]
+
+
+def test_reserve_invest_mode_follows_index():
+    """預備金買大盤（研究用）：翻倍鎖一半後，預備金要跟著大盤漲跌；不動用預備金時，交易帳戶和 refill 完全一樣"""
+    bars, pc = [], 20000.0
+    for k in range(60):
+        c = pc * (1.03 if k < 30 else 0.995)
+        bars.append({"date": f"2026-{1 + k // 28:02d}-{1 + k % 28:02d}", "pc": pc, "o": pc, "h": max(pc, c), "l": min(pc, c), "c": c, "roll": False, "L": 3.0})
+        pc = c
+    a = A.run(bars, cap=200_000, reserve_mode="refill", check=False)
+    b = A.run(bars, cap=200_000, reserve_mode="invest", check=False)
+    assert any(t["act"] == "獲利保留" for t in a["trades"])
+    assert [e[2] for e in a["equity"]] == [e[2] for e in b["equity"]]          # 口數相同
+    gap = [y[1] - x[1] for x, y in zip(a["equity"], b["equity"])]
+    assert gap[29] > 0                      # 上漲期間：預備金跟著漲 → invest 總資產較多
+    assert gap[-1] < gap[29]                # 下跌期間：預備金跟著跌 → 領先差距縮小
